@@ -25,3 +25,63 @@ main {
 h1 {
     margin: 0 0 0.75rem;
 }
+
+.summary {
+    margin: 0 0 0.75rem;
+}
+
+table {
+    width: 100%;
+    border-collapse: collapse;
+}
+
+th,
+td {
+    padding: 0.5rem 0.75rem;
+    text-align: left;
+    border-bottom: 1px solid color-mix(in srgb, CanvasText 20%, transparent);
+}
+
+tbody th {
+    font-weight: 500;
+    overflow-wrap: anywhere;
+}
+
+.state {
+    display: inline-block;
+    border-radius: 0.375rem;
+    padding: 0.125rem 0.5rem;
+    border: 1px solid GrayText;
+}
+
+.state[data-state='healthy'] {
+    border-color: #15803d;
+    color: #15803d;
+}
+
+.state[data-state='unhealthy'] {
+    border-color: #b91c1c;
+    color: #b91c1c;
+}
+
+.state[data-state='stale'],
+.state[data-state='unknown'] {
+    border-color: #b45309;
+    color: #b45309;
+}
+
+:root[data-theme='dark'] .state[data-state='healthy'] {
+    color: #4ade80;
+    border-color: #4ade80;
+}
+
+:root[data-theme='dark'] .state[data-state='unhealthy'] {
+    color: #f87171;
+    border-color: #f87171;
+}
+
+:root[data-theme='dark'] .state[data-state='stale'],
+:root[data-theme='dark'] .state[data-state='unknown'] {
+    color: #fbbf24;
+    border-color: #fbbf24;
+}

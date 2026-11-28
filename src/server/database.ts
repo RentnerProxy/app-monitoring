@@ -10,5 +10,6 @@ export async function openAppDatabase(path = process.env.RENTNERPROXY_APP_DATABA
     if (!path) throw new Error('The platform provides no app database')
     const url = (await Bun.file(path).text()).trim()
     if (!/^postgres(?:ql)?:\/\//u.test(url)) throw new Error('Invalid app database URL')
-    return new SQL({ adapter: 'postgres', url, connectionTimeout: 5 })
+    // The runtime role has a small connection limit that two generations may share while one drains.
+    return new SQL({ adapter: 'postgres', url, connectionTimeout: 5, max: 2 })
 }

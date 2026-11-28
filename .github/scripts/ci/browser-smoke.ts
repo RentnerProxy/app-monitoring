@@ -1,23 +1,31 @@
 import { equal } from 'node:assert/strict'
+import { randomBytes } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 
 import { chromium, expect } from '@playwright/test'
 
+import { dropDevDatabase } from '../../../scripts/dev/database.ts'
 import { startDevHost } from '../../../scripts/dev/host.ts'
+import { queryAdminUrl } from '../../../src/tests/support/database.ts'
 
 const [packageDirectory] = Bun.argv.slice(2)
 if (!packageDirectory || !isAbsolute(packageDirectory)) {
     throw new Error('Expected the absolute extracted package directory')
 }
 
+// With a disposable PostgreSQL the packaged backend runs with its database and lists a host.
+const database = process.env.APP_TEST_DATABASE_URL
+const databaseName = 'smoke_' + randomBytes(6).toString('hex')
 const dataDirectory = await mkdtemp(join(tmpdir(), 'monitoring-browser-'))
 try {
     const host = await startDevHost({
         uiDirectory: join(packageDirectory, 'ui'),
         executable: join(packageDirectory, 'bin/app'),
         dataDirectory,
+        hosts: [{ id: 'host-app', hostname: 'app.example.net' }],
+        ...(database && { databaseAdminUrl: queryAdminUrl(database), databaseName }),
     })
     try {
         const browser = await chromium.launch({ timeout: 10_000 })
@@ -40,6 +48,13 @@ try {
                 'allow-scripts',
             )
             await expect(frame.getByRole('heading', { name: 'Monitoring' })).toBeVisible()
+            if (database) {
+                await expect(frame.getByRole('row', { name: /app\.example\.net/u })).toBeVisible()
+                await expect(frame.getByText('Not monitored')).toBeVisible()
+            } else {
+                // Without a database the operations answer 503 and the page says so.
+                await expect(frame.locator('output')).toContainText('could not be read')
+            }
             equal(await frame.locator('html').evaluate(() => globalThis.origin), 'null')
             const src = await page.locator('#monitoring-app').getAttribute('src')
             if (!src) throw new Error('The installed app document is missing')
@@ -49,6 +64,7 @@ try {
             await page.selectOption('#locale', 'de')
             await expect(frame.locator('html')).toHaveAttribute('data-theme', 'dark')
             await expect(frame.locator('html')).toHaveAttribute('lang', 'de')
+            if (database) await expect(frame.getByText('Nicht überwacht')).toBeVisible()
 
             await page.getByRole('button', { name: 'Replace app' }).click()
             await expect(page.locator('body')).toHaveAttribute('data-generation', '2')
@@ -63,5 +79,6 @@ try {
         await host.stop()
     }
 } finally {
+    if (database) await dropDevDatabase(database, databaseName)
     await rm(dataDirectory, { recursive: true, force: true })
 }

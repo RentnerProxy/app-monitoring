@@ -33,3 +33,7 @@ test('Every operation uses a declared permission key and the UI declares its rou
         expect(permissions).toContain(path.post['x-rentnerproxy-access'].permissionKey)
     }
 })
+
+test('The API document carries the version of the app', () => {
+    expect(openapi.info.version).toBe(app.version)
+})

@@ -17,21 +17,24 @@
     "entrypoint": "bin/app",
     "api": "api/openapi.json",
     "ui": { "entrypoint": "ui/index.html", "slots": ["navigation"] },
-    "providers": [],
-    "capabilities": [],
-    "permissions": [],
+    "providers": ["monitoring"],
+    "capabilities": [
+        { "id": "proxy.hosts.read.v1", "scope": "proxyHosts" },
+        { "id": "diagnostics.upstream.probe.v2", "scope": "proxyHosts" }
+    ],
+    "permissions": ["monitoring-read", "monitoring-write"],
     "data": {
         "targetVersion": 1,
         "readVersions": [1],
         "writeVersions": [1],
         "migrations": [
-            { "fromVersion": 0, "toVersion": 1, "path": "migrations/0001-app-state.sql" }
+            { "fromVersion": 0, "toVersion": 1, "path": "migrations/0001-monitoring.sql" }
         ]
     },
     "resources": {
         "startupTimeoutMs": 10000,
         "drainTimeoutMs": 2000,
-        "memoryMiB": 128,
+        "memoryMiB": 192,
         "processLimit": 64
     }
 }

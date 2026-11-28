@@ -28,7 +28,7 @@ test.skipIf(process.platform !== 'linux')(
                     generation: first.generation,
                     runtimeProfile: app.requires.runtimeProfile,
                     versions: { appProtocol: '1.0.0', platformApi: '1.0.0', uiBridge: '1.0.0' },
-                    capabilities: [],
+                    capabilities: app.capabilities,
                 })
                 const deniedContext = await first.fetchCore({ credential: 'a'.repeat(43) })
                 expect(deniedContext.status).toBe(401)
@@ -46,8 +46,17 @@ test.skipIf(process.platform !== 'linux')(
                     ready: true,
                     protocolVersion: '1.0.0',
                     dataVersion: app.data.targetVersion,
-                    providers: [],
+                    providers: [{ id: 'monitoring', profile: 'monitoring', version: '1.0.0' }],
                 })
+                // Without a database, as in the packaging checks, the app is ready but does no work.
+                const unavailable = await first.callOperation('get-overview', {})
+                expect(unavailable.status).toBe(503)
+                expect(await unavailable.json()).toMatchObject({ code: 'unavailable' })
+                const provider = await first.callProvider({
+                    profile: 'monitoring',
+                    payload: { limit: 10 },
+                })
+                expect(provider.status).toBe(503)
                 const unknown = await first.callOperation('unknown-operation', {})
                 expect(unknown.status).toBe(404)
                 expect(await unknown.json()).toMatchObject({ code: 'notFound', status: 404 })

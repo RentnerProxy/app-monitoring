@@ -16,11 +16,32 @@ interface DurableChange {
     change: ProtocolDocument<'OwnedProxyHostChange'>
 }
 
+/** A proxy host the stub lists, as the platform lists it to an app with the probe.v2 grant. */
+export interface DevHost {
+    id: string
+    hostname: string
+    enabled?: boolean
+    domains?: string[]
+    revision?: string
+    probeRevision?: string
+}
+
+interface DevProbe {
+    hostId: string
+    domain: string
+    timeoutMs: number
+}
+
+/** Answer one probe with a full outcome, or undefined for a healthy 200 response in 12 ms. */
+export type DevProbeScript = (probe: DevProbe, host: DevHost) => Record<string, unknown> | undefined
+
 interface DevCoreOptions {
     socket: string
     credential: string
     context: PlatformContext
     rejectContext?: boolean
+    hosts?: readonly DevHost[]
+    probe?: DevProbeScript
 }
 
 interface Route {
@@ -39,6 +60,7 @@ const routes = (
 // Manifest capabilities the stub requires. It grants support capabilities such as events itself.
 const requiredCapabilities: Partial<Record<HttpOperationName, string>> = {
     listProxyHosts: 'proxy.hosts.read.v1',
+    probeUpstreams: 'diagnostics.upstream.probe.v2',
     updateOwnedProxyHost: 'proxy.hosts.manage-owned.v1',
     publishNotification: 'notifications.publish.v1',
 }
@@ -78,11 +100,16 @@ export function startDevCore({
     credential,
     context,
     rejectContext = false,
+    hosts: seeded = [],
+    probe: script,
 }: DevCoreOptions) {
     const authorization = Buffer.from('Bearer ' + credential)
     const receipts = new Map<string, { fingerprint: string; reply: () => Response }>()
     const operations = new Map<string, DurableChange>()
     const hosts = new Map<string, { id: string; revision: string; hostname: string }>()
+    const listed = new Map<string, DevHost>(seeded.map((host) => [host.id, host]))
+    const probes: DevProbe[][] = []
+    let probeScript = script
     const notifications: unknown[] = []
     const auditEvents: unknown[] = []
     const retained: { sequence: number; frame: Uint8Array }[] = []
@@ -220,8 +247,51 @@ export function startDevCore({
                     (capability.scope !== 'installation' || resourceId === context.installationId)
                 return Response.json({ allowed })
             }
-            case 'listProxyHosts':
-                return Response.json({ hosts: [...hosts.values()] })
+            case 'listProxyHosts': {
+                const { limit, cursor } = parseProtocolDocument('ProxyHostQuery', body)
+                const all = [
+                    ...hosts.values(),
+                    ...[...listed.values()].map((host) => ({
+                        id: host.id,
+                        revision: host.revision ?? 'r1',
+                        hostname: host.hostname,
+                        enabled: host.enabled ?? true,
+                        domains: host.domains ?? [host.hostname],
+                        probeRevision: host.probeRevision ?? 'a'.repeat(64),
+                    })),
+                ].toSorted((left, right) => (left.id < right.id ? -1 : left.id > right.id ? 1 : 0))
+                const page = all.filter((host) => cursor === undefined || host.id > cursor)
+                const items = page.slice(0, limit)
+                return Response.json({
+                    hosts: items,
+                    ...(page.length > limit && { nextCursor: items.at(-1)?.id }),
+                })
+            }
+            case 'probeUpstreams': {
+                const { probes: requested } = parseProtocolDocument('UpstreamProbeBatch', body)
+                probes.push(requested.map((entry) => ({ ...entry })))
+                return Response.json({
+                    results: requested.map((entry) => {
+                        const host = listed.get(entry.hostId)
+                        const base = { hostId: entry.hostId, domain: entry.domain }
+                        if (!host) return { outcome: 'hostRemoved', ...base }
+                        if (host.enabled === false) return { outcome: 'hostDisabled', ...base }
+                        if (!(host.domains ?? [host.hostname]).includes(entry.domain)) {
+                            return { outcome: 'domainNotFound', ...base }
+                        }
+                        return {
+                            ...base,
+                            ...(probeScript?.(entry, host) ?? {
+                                outcome: 'probed',
+                                probeRevision: host.probeRevision ?? 'a'.repeat(64),
+                                durationMs: 12,
+                                httpStatus: 200,
+                                failure: null,
+                            }),
+                        }
+                    }),
+                })
+            }
             case 'publishNotification':
             case 'recordAuditEvent':
                 return once(route, () => {
@@ -318,6 +388,19 @@ export function startDevCore({
         notifications: notifications as readonly unknown[],
         auditEvents: auditEvents as readonly unknown[],
         publishEvent,
+        /** The probe batches the app sent, in order. */
+        probes: probes as readonly (readonly DevProbe[])[],
+        /** Add or replace a listed host. */
+        setHost(host: DevHost) {
+            listed.set(host.id, host)
+        },
+        removeHost(id: string) {
+            listed.delete(id)
+        },
+        /** Replace how probes are answered. */
+        setProbe(next: DevProbeScript | undefined) {
+            probeScript = next
+        },
         /** Answer the next new idempotent change with 503 after applying it, like a lost response. */
         dropNextResponse() {
             dropNextResponse = true
