@@ -1,6 +1,8 @@
-import { isGeneration, isRecord, isRecordId, readGreeting } from '../../src/lib/greeting.ts'
+import { isGeneration, isRecord, isRecordId } from '../../src/lib/guards.ts'
 
-declare const GREETING_ASSET_PREFIX: string
+declare const APP_ASSET_PREFIX: string
+declare const APP_DIALOGS: string[]
+declare const APP_ROUTES: string[]
 
 function requiredElement<ElementType extends Element>(selector: string) {
     const element = document.querySelector<ElementType>(selector)
@@ -30,13 +32,13 @@ function openBridge(nextGeneration: number) {
         byte.toString(16).padStart(2, '0'),
     ).join('')
     const frame = document.createElement('iframe')
-    frame.id = 'greeting-app'
-    frame.title = 'Greeting app'
+    frame.id = 'monitoring-app'
+    frame.title = 'Monitoring app'
     frame.width = '800'
     frame.height = '450'
     frame.setAttribute('sandbox', 'allow-scripts')
     frame.src =
-        GREETING_ASSET_PREFIX + 'index.html#' + new URLSearchParams({ nonce, slot: 'navigation' })
+        APP_ASSET_PREFIX + 'index.html#' + new URLSearchParams({ nonce, slot: 'navigation' })
 
     let control: MessagePort | undefined
     let session: MessagePort | undefined
@@ -144,7 +146,8 @@ function openBridge(nextGeneration: number) {
         }
         if (
             message.type === 'navigate' &&
-            (message.route === 'overview' || message.route === 'details')
+            typeof message.route === 'string' &&
+            APP_ROUTES.includes(message.route)
         ) {
             route.value = message.route
             sendContext()
@@ -152,7 +155,11 @@ function openBridge(nextGeneration: number) {
         }
         const requestId = message.requestId
         if (!isRecordId(requestId) || pending.has(requestId) || dialogRequest === requestId) return
-        if (message.type === 'dialog' && message.dialogId === 'confirm-save') {
+        if (
+            message.type === 'dialog' &&
+            typeof message.dialogId === 'string' &&
+            APP_DIALOGS.includes(message.dialogId)
+        ) {
             if (dialogRequest) {
                 sendDialogResult(requestId, 'cancelled')
                 return
@@ -167,17 +174,8 @@ function openBridge(nextGeneration: number) {
             return
         }
         const { operationId, idempotencyKey, payload } = message
-        if (
-            operationId === 'get-greeting' &&
-            isRecord(payload) &&
-            Object.keys(payload).length === 0
-        ) {
-            dispatchGreeting(requestId, operationId, idempotencyKey, {})
-        } else if (operationId === 'save-greeting') {
-            const greeting = readGreeting(payload)
-            if (greeting !== undefined) {
-                dispatchGreeting(requestId, operationId, idempotencyKey, { greeting })
-            }
+        if (isRecordId(operationId) && isRecord(payload)) {
+            dispatchOperation(requestId, operationId, idempotencyKey, payload)
         }
     }
 
@@ -192,11 +190,11 @@ function openBridge(nextGeneration: number) {
         dialog.close()
     }
 
-    function dispatchGreeting(
+    function dispatchOperation(
         requestId: string,
-        operationId: 'get-greeting' | 'save-greeting',
+        operationId: string,
         idempotencyKey: string,
-        payload: Record<string, string>,
+        payload: Record<string, unknown>,
     ) {
         if (pending.size >= 8) {
             sendApiResult(requestId, undefined)
@@ -205,25 +203,25 @@ function openBridge(nextGeneration: number) {
         requests += 1
         document.body.dataset.appRpcs = String(requests)
         pending.add(requestId)
-        void fetch('/dev/v1/greeting', {
+        void fetch('/dev/v1/call', {
             signal: active.signal,
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ operationId, idempotencyKey, payload }),
         })
             .then(async (response) => {
-                const greeting = response.ok ? readGreeting(await response.json()) : undefined
-                sendApiResult(requestId, greeting)
+                const body: unknown = response.ok ? await response.json() : undefined
+                sendApiResult(requestId, isRecord(body) ? body : undefined)
             })
             .catch(() => sendApiResult(requestId, undefined))
             .finally(() => pending.delete(requestId))
             .catch(close)
     }
 
-    function sendApiResult(requestId: string, greeting: string | undefined) {
+    function sendApiResult(requestId: string, payload: Record<string, unknown> | undefined) {
         if (closed) return
         const result =
-            greeting === undefined
+            payload === undefined
                 ? {
                       ok: false,
                       problem: {
@@ -231,10 +229,10 @@ function openBridge(nextGeneration: number) {
                           status: 502,
                           type: 'urn:rentnerproxy:problem:unavailable',
                           code: 'unavailable',
-                          title: 'Greeting operation unavailable',
+                          title: 'Operation unavailable',
                       },
                   }
-                : { ok: true, payload: { greeting } }
+                : { ok: true, payload }
         session?.postMessage({ type: 'apiResult', ...binding, requestId, result })
     }
 
@@ -256,8 +254,10 @@ for (const control of [theme, locale, route, ready]) {
     control.addEventListener('change', () => bridge?.sendContext())
 }
 requiredElement('#replace-frame').addEventListener('click', replaceFrame)
-requiredElement('#confirm-save').addEventListener('click', () => bridge?.settleDialog('confirmed'))
-requiredElement('#cancel-save').addEventListener('click', () => bridge?.settleDialog('cancelled'))
+requiredElement('#confirm-dialog').addEventListener('click', () =>
+    bridge?.settleDialog('confirmed'),
+)
+requiredElement('#cancel-dialog').addEventListener('click', () => bridge?.settleDialog('cancelled'))
 dialog.addEventListener('cancel', (event) => {
     event.preventDefault()
     bridge?.settleDialog('cancelled')

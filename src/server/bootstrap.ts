@@ -1,6 +1,6 @@
 import { parseProtocolDocument } from '@rentnerproxy/app-contracts'
 
-import { isRecord } from '@/lib/greeting.ts'
+import { isRecord } from '@/lib/guards.ts'
 
 import appConfig from '../../app.config.json'
 import { readJson } from './json.ts'

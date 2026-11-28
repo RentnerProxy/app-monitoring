@@ -65,7 +65,7 @@ async function buildPackage(
                 stderr: 'inherit',
             },
         )
-        if ((await compiler.exited) !== 0) throw new Error('Greeting backend compilation failed')
+        if ((await compiler.exited) !== 0) throw new Error('Monitoring backend compilation failed')
     } finally {
         await rm(scratch, { recursive: true, force: true })
     }

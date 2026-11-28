@@ -20,17 +20,17 @@ import {
 } from '../server/platform-client.ts'
 
 const linuxTest = test.skipIf(process.platform !== 'linux')
-const installationId = 'greeting-fixture'
+const installationId = 'monitoring-fixture'
 const grants = [
     { id: 'proxy.hosts.read.v1', scope: 'proxyHosts' },
     { id: 'proxy.hosts.manage-owned.v1', scope: 'ownedProxyHosts' },
     { id: 'notifications.publish.v1', scope: 'installation' },
 ]
 const notification = {
-    category: 'greeting',
+    category: 'monitoring',
     severity: 'info',
-    title: 'Greeting saved',
-    message: 'A new greeting is live.',
+    title: 'Monitoring update',
+    message: 'A new update is live.',
 } as const
 const upsert = {
     action: 'upsert',
@@ -114,7 +114,7 @@ linuxTest('A repeated change with its idempotency key applies once', () =>
         await client.call('publishNotification', { idempotencyKey, body: notification })
         expect(core.notifications).toStrictEqual([notification])
 
-        const changed = { ...notification, message: 'Another greeting is live.' }
+        const changed = { ...notification, message: 'Another update is live.' }
         const reused = await problemOf(
             client.call('publishNotification', { idempotencyKey, body: changed }),
         )

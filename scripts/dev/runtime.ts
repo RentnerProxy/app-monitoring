@@ -5,14 +5,12 @@ import { join, resolve } from 'node:path'
 import { parseProtocolDocument } from '@rentnerproxy/app-contracts'
 
 import appConfig from '../../app.config.json'
-import { isRecord } from '../../src/lib/greeting.ts'
+import { isRecord } from '../../src/lib/guards.ts'
 import { startDevCore } from './core.ts'
 import { provisionDevDatabase } from './database.ts'
 
 const timeoutMs = 5_000
 const versions = { appProtocol: '1.0.0', platformApi: '1.0.0', uiBridge: '1.0.0' }
-
-export type GreetingOperation = 'get-greeting' | 'save-greeting'
 
 interface RuntimeOptions {
     dataDirectory: string
@@ -38,14 +36,16 @@ export async function startDevRuntime({
     databaseAdminUrl,
 }: RuntimeOptions) {
     if (process.platform !== 'linux') {
-        throw new Error('The Greeting dev runtime uses Linux Unix sockets. Run it on Linux or WSL.')
+        throw new Error(
+            'The Monitoring dev runtime uses Linux Unix sockets. Run it on Linux or WSL.',
+        )
     }
     const cwd = resolve(dataDirectory)
     await mkdir(cwd, { recursive: true, mode: 0o700 })
-    const socketDirectory = await mkdtemp('/tmp/rentnerproxy-greeting-')
+    const socketDirectory = await mkdtemp('/tmp/rentnerproxy-monitoring-')
     const coreSocket = join(socketDirectory, 'core.sock')
     const appSocket = join(socketDirectory, 'app.sock')
-    const installationId = 'greeting-fixture'
+    const installationId = 'monitoring-fixture'
     const binding = {
         appId: appConfig.id,
         installationId,
@@ -84,9 +84,9 @@ export async function startDevRuntime({
         })
     }
 
-    function callGreeting(
-        operation: GreetingOperation,
-        payload: Record<string, string>,
+    function callOperation(
+        operation: string,
+        payload: Record<string, unknown>,
         idempotencyKey: string = randomUUID(),
         scope?: Scope,
     ) {
@@ -182,7 +182,7 @@ export async function startDevRuntime({
         const deadline = performance.now() + timeoutMs
         while (performance.now() < deadline) {
             if (launched.exitCode !== null || launched.signalCode !== null) {
-                throw new Error('Greeting app exited before readiness')
+                throw new Error('Monitoring app exited before readiness')
             }
             const readiness = await fetchApp('ready').catch(() => undefined)
             if (readiness?.ok) {
@@ -201,17 +201,17 @@ export async function startDevRuntime({
                         exited: launched.exited,
                         fetchApp,
                         fetchCore,
-                        callGreeting,
+                        callOperation,
                         stop,
                     }
                 }
                 throw new Error(
-                    'Greeting app did not report readiness after a Platform context call',
+                    'Monitoring app did not report readiness after a Platform context call',
                 )
             }
             await Bun.sleep(20)
         }
-        throw new Error('Timed out waiting for Greeting app readiness')
+        throw new Error('Timed out waiting for Monitoring app readiness')
     } catch (error) {
         await stop()
         throw error

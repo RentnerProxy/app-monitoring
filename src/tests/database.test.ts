@@ -22,7 +22,7 @@ function queryAdminUrl(url: string) {
 }
 
 async function withUrlFile(run: (path: string) => Promise<void>) {
-    const directory = await mkdtemp(join(tmpdir(), 'greeting-database-'))
+    const directory = await mkdtemp(join(tmpdir(), 'monitoring-database-'))
     try {
         await run(join(directory, 'database-url'))
     } finally {
@@ -33,7 +33,7 @@ async function withUrlFile(run: (path: string) => Promise<void>) {
 test('The database helper requires the platform URL file', async () => {
     await expect(openAppDatabase('')).rejects.toThrow('The platform provides no app database')
     await withUrlFile(async (path) => {
-        await writeFile(path, 'sqlite://greeting.db\n')
+        await writeFile(path, 'sqlite://monitoring.db\n')
         await expect(openAppDatabase(path)).rejects.toThrow('Invalid app database URL')
     })
 })
@@ -76,12 +76,12 @@ test.skipIf(!adminUrl)(
                         database: 'rp_app_' + name,
                     })
                     const [saved] = await database`
-                        INSERT INTO greeting_history (greeting) VALUES (${'Gude!'})
-                        RETURNING greeting`
-                    expect(saved).toStrictEqual({ greeting: 'Gude!' })
+                        INSERT INTO app_state (key, value) VALUES (${'probe'}, ${'{"ok":true}'}::jsonb)
+                        RETURNING key`
+                    expect(saved).toStrictEqual({ key: 'probe' })
                     const [table] = await database`
                         SELECT tableowner FROM pg_tables
-                        WHERE schemaname = 'app' AND tablename = 'greeting_history'`
+                        WHERE schemaname = 'app' AND tablename = 'app_state'`
                     expect(table).toStrictEqual({ tableowner: 'rp_migrate_' + name })
                     const [schema] = await database`
                         SELECT obj_description('app'::regnamespace, 'pg_namespace') AS marker`

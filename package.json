@@ -1,5 +1,5 @@
 {
-    "name": "rentnerproxy-app-template",
+    "name": "rentnerproxy-app-monitoring",
     "private": true,
     "type": "module",
     "packageManager": "bun@1.4.4",
@@ -15,7 +15,7 @@
     },
     "dependencies": {
         "@rentnerkev/toasts": "3.9.1",
-        "@rentnerproxy/app-contracts": "1.1.0",
+        "@rentnerproxy/app-contracts": "1.2.0",
         "react": "19.3.1",
         "react-dom": "19.3.1"
     },

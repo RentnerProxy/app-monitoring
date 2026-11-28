@@ -22,18 +22,14 @@ test('Every declared migration step is a SQL file under migrations/', async () =
     }
 })
 
-test('The native presentation uses declared routes, dialogs, operations and limits', () => {
+const permissions: string[] = app.permissions
+
+test('Every operation uses a declared permission key and the UI declares its routes', () => {
     const ui = openapi['x-rentnerproxy-ui']
-    const { pages } = openapi['x-rentnerproxy-native-ui']
-    const operations = Object.values(openapi.paths).map(({ post }) => post.operationId)
-    const { minLength, maxLength } = openapi.components.schemas.Greeting.properties.greeting
-    expect(pages.map(({ route }) => route).toSorted()).toStrictEqual(ui.routes.toSorted())
-    for (const { kind, read, write, confirm, fields } of pages) {
-        expect(operations).toContain(read)
-        if (kind !== 'form') continue
-        expect(operations).toContain(String(write))
-        expect(ui.dialogs).toContain(String(confirm))
-        expect(fields).toBeArray()
-        for (const field of fields ?? []) expect(field).toMatchObject({ minLength, maxLength })
+    expect(ui.routes).toContain('overview')
+    for (const path of Object.values(openapi.paths) as {
+        post: { 'x-rentnerproxy-access': { permissionKey: string } }
+    }[]) {
+        expect(permissions).toContain(path.post['x-rentnerproxy-access'].permissionKey)
     }
 })

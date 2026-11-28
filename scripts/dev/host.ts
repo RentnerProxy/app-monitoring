@@ -1,6 +1,7 @@
 import { join } from 'node:path'
 
-import { isRecord, isRecordId, readGreeting } from '../../src/lib/greeting.ts'
+import openapi from '../../api/openapi.json'
+import { isRecord, isRecordId } from '../../src/lib/guards.ts'
 
 import { startDevRuntime } from './runtime.ts'
 
@@ -12,7 +13,8 @@ interface DevHostOptions {
     port?: number
 }
 
-const assetPrefix = '/__app-ui/greeting-fixture/'
+const assetPrefix = '/__app-ui/monitoring-fixture/'
+const { routes, dialogs } = openapi['x-rentnerproxy-ui']
 const assets = new Map([
     ['index.html', { mime: 'text/html; charset=utf-8', destination: 'iframe' }],
     ['app.js', { mime: 'text/javascript; charset=utf-8', destination: 'script' }],
@@ -39,22 +41,22 @@ function hostDocument(installationId: string, generation: number) {
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Greeting app development</title>
+    <title>Monitoring app development</title>
     <script defer src="/host.js"></script>
 </head>
 <body data-installation-id="${installationId}" data-installation-generation="${generation}">
-    <h1>Greeting app development</h1>
+    <h1>Monitoring app development</h1>
     <p>Local Platform stub</p>
     <label>Theme <select id="theme"><option value="light">Light</option><option value="dark">Dark</option></select></label>
     <label>Language <select id="locale"><option value="en">English</option><option value="de">Deutsch</option></select></label>
-    <label>Route <select id="route"><option value="overview">Overview</option><option value="details">Details</option></select></label>
+    <label>Route <select id="route">${routes.map((route) => `<option value="${route}">${route}</option>`).join('')}</select></label>
     <label><input id="app-ready" type="checkbox" checked> App ready</label>
     <button id="replace-frame" type="button">Replace app</button>
     <div id="frame-slot"></div>
-    <dialog aria-label="Confirm greeting">
-        <p>Save this greeting?</p>
-        <button id="confirm-save" type="button">Confirm</button>
-        <button id="cancel-save" type="button">Cancel</button>
+    <dialog aria-label="Confirm">
+        <p>Confirm this change?</p>
+        <button id="confirm-dialog" type="button">Confirm</button>
+        <button id="cancel-dialog" type="button">Cancel</button>
     </dialog>
 </body>
 </html>`
@@ -109,7 +111,11 @@ export async function startDevHost({
     const build = await Bun.build({
         entrypoints: [join(import.meta.dir, 'browser.ts')],
         target: 'browser',
-        define: { GREETING_ASSET_PREFIX: JSON.stringify(assetPrefix) },
+        define: {
+            APP_ASSET_PREFIX: JSON.stringify(assetPrefix),
+            APP_DIALOGS: JSON.stringify(dialogs),
+            APP_ROUTES: JSON.stringify(routes),
+        },
     })
     const [browserScript] = build.outputs
     if (!build.success || !browserScript) throw new Error('Could not build the local Platform host')
@@ -131,7 +137,7 @@ export async function startDevHost({
                 if (request.headers.get('Host') !== host) return new Response(null, { status: 403 })
                 const { pathname, search } = new URL(request.url)
                 if (search) return new Response(null, { status: 404 })
-                if (pathname === '/dev/v1/greeting') {
+                if (pathname === '/dev/v1/call') {
                     if (
                         request.method !== 'POST' ||
                         request.headers.get('Origin') !== origin ||
@@ -145,18 +151,10 @@ export async function startDevHost({
                         return new Response(null, { status: 400 })
                     }
                     const { operationId, payload, idempotencyKey } = value
-                    if (
-                        operationId === 'get-greeting' &&
-                        isRecord(payload) &&
-                        !Object.keys(payload).length
-                    ) {
-                        return await call(operationId, {}, idempotencyKey)
+                    if (!isRecordId(operationId) || !isRecord(payload)) {
+                        return new Response(null, { status: 400 })
                     }
-                    const greeting = readGreeting(payload)
-                    if (operationId === 'save-greeting' && greeting !== undefined) {
-                        return await call(operationId, { greeting }, idempotencyKey)
-                    }
-                    return new Response(null, { status: 400 })
+                    return await call(operationId, payload, idempotencyKey)
                 }
                 if (request.method !== 'GET') return new Response(null, { status: 404 })
                 if (pathname === '/') {
@@ -199,15 +197,14 @@ export async function startDevHost({
     }
 
     async function call(
-        operation: 'get-greeting' | 'save-greeting',
-        payload: Record<string, string>,
+        operation: string,
+        payload: Record<string, unknown>,
         idempotencyKey: string,
     ) {
         try {
-            const result = await runtime.callGreeting(operation, payload, idempotencyKey)
-            const greeting = result.ok ? readGreeting(await result.json()) : undefined
-            if (greeting !== undefined)
-                return Response.json({ greeting }, { headers: securityHeaders })
+            const result = await runtime.callOperation(operation, payload, idempotencyKey)
+            const body: unknown = result.ok ? await result.json() : undefined
+            if (isRecord(body)) return Response.json(body, { headers: securityHeaders })
         } catch {
             // The local host does not expose the app socket or its errors to the browser.
         }

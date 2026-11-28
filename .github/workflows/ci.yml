@@ -86,7 +86,7 @@ jobs:
                       --env EXPECTED_BUN_VERSION="$(bun --version)" --entrypoint /bin/sh \
                       "$APPLIANCE_IMAGE" -ceu 'test "$(bun --version)" = "$EXPECTED_BUN_VERSION"; exec bun --no-env-file run build'
                   bun --no-env-file .github/scripts/ci/prepare-package.ts \
-                      "$APP_PACKAGE_DIR" "$RUNNER_TEMP/greeting-$APP_TARGET.tar.zst" "$RUNNER_TEMP/package"
+                      "$APP_PACKAGE_DIR" "$RUNNER_TEMP/monitoring-$APP_TARGET.tar.zst" "$RUNNER_TEMP/package"
 
             - name: Start the packaged backend in the native appliance
               shell: bash
@@ -96,7 +96,7 @@ jobs:
                       --tmpfs /tmp:rw,nosuid,nodev,noexec,size=32m,mode=1777 \
                       --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/source,readonly" \
                       --mount "type=bind,src=$RUNNER_TEMP/package,dst=/package,readonly" \
-                      --workdir /source --env GREETING_APP_EXECUTABLE=/package/bin/app --entrypoint bun \
+                      --workdir /source --env MONITORING_APP_EXECUTABLE=/package/bin/app --entrypoint bun \
                       "$APPLIANCE_IMAGE" --no-env-file test src/tests/runtime.test.ts
 
             - name: Test packaged UI in Chromium
@@ -108,8 +108,8 @@ jobs:
             - name: Upload development artifact
               uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
               with:
-                  name: greeting-linux-${{ matrix.architecture }}-${{ env.APP_SOURCE_COMMIT }}-${{ github.run_attempt }}
-                  path: ${{ runner.temp }}/greeting-linux-${{ matrix.architecture }}.tar.zst
+                  name: monitoring-linux-${{ matrix.architecture }}-${{ env.APP_SOURCE_COMMIT }}-${{ github.run_attempt }}
+                  path: ${{ runner.temp }}/monitoring-linux-${{ matrix.architecture }}.tar.zst
                   if-no-files-found: error
                   compression-level: 0
                   retention-days: 7

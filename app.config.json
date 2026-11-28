@@ -1,10 +1,10 @@
 {
     "formatVersion": 1,
-    "id": "rentnerproxy.greeting",
-    "version": "1.1.0",
+    "id": "rentnerproxy.monitoring",
+    "version": "0.1.0",
     "display": {
-        "name": "Greeting",
-        "summary": "Save a greeting in this RentnerProxy installation.",
+        "name": "Monitoring",
+        "summary": "Watch the availability of your proxy hosts and record outages.",
         "license": "MIT"
     },
     "requires": {
@@ -19,14 +19,13 @@
     "ui": { "entrypoint": "ui/index.html", "slots": ["navigation"] },
     "providers": [],
     "capabilities": [],
-    "permissions": ["greeting-read", "greeting-write"],
+    "permissions": [],
     "data": {
-        "targetVersion": 2,
-        "readVersions": [2],
-        "writeVersions": [2],
+        "targetVersion": 1,
+        "readVersions": [1],
+        "writeVersions": [1],
         "migrations": [
-            { "fromVersion": 0, "toVersion": 2, "path": "migrations/0002-greeting-history.sql" },
-            { "fromVersion": 1, "toVersion": 2, "path": "migrations/0002-greeting-history.sql" }
+            { "fromVersion": 0, "toVersion": 1, "path": "migrations/0001-app-state.sql" }
         ]
     },
     "resources": {

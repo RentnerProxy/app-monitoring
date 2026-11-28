@@ -1,0 +1,27 @@
+@import 'tailwindcss';
+@import '@rentnerkev/toasts/tailwind.css';
+
+:root {
+    color-scheme: light;
+    font-family: system-ui, sans-serif;
+}
+
+:root[data-theme='dark'] {
+    color-scheme: dark;
+}
+
+body {
+    margin: 0;
+    color: CanvasText;
+    background: Canvas;
+}
+
+main {
+    max-width: 48rem;
+    margin: auto;
+    padding: 1.5rem;
+}
+
+h1 {
+    margin: 0 0 0.75rem;
+}

@@ -1,121 +1,15 @@
 {
     "openapi": "3.1.0",
-    "info": { "title": "Greeting", "version": "1.1.0" },
+    "info": { "title": "Monitoring", "version": "0.1.0" },
     "security": [{ "AppCredential": [] }],
-    "x-rentnerproxy-ui": {
-        "routes": ["overview", "details"],
-        "dialogs": ["confirm-save"],
-        "events": []
-    },
-    "x-rentnerproxy-native-ui": {
-        "formatVersion": 1,
-        "pages": [
-            {
-                "kind": "form",
-                "route": "overview",
-                "label": { "en": "Overview", "de": "Übersicht" },
-                "read": "get-greeting",
-                "write": "save-greeting",
-                "confirm": "confirm-save",
-                "submitLabel": { "en": "Save greeting", "de": "Gruß speichern" },
-                "fields": [
-                    {
-                        "field": "greeting",
-                        "label": { "en": "New greeting", "de": "Neuer Gruß" },
-                        "help": {
-                            "en": "The greeting is saved in this app installation.",
-                            "de": "Der Gruß wird in dieser App-Installation gespeichert."
-                        },
-                        "minLength": 1,
-                        "maxLength": 120,
-                        "trim": true
-                    }
-                ]
-            },
-            {
-                "kind": "table",
-                "route": "details",
-                "label": "Details",
-                "description": {
-                    "en": "Your greeting is stored in this app installation.",
-                    "de": "Dein Gruß wird in dieser App-Installation gespeichert."
-                },
-                "read": "get-greeting",
-                "columns": [{ "field": "greeting", "label": { "en": "Greeting", "de": "Gruß" } }]
-            }
-        ]
-    },
-    "paths": {
-        "/app/v1/api/get-greeting": {
-            "post": {
-                "operationId": "get-greeting",
-                "x-rentnerproxy-access": { "permissionKey": "greeting-read" },
-                "requestBody": {
-                    "required": true,
-                    "content": {
-                        "application/json": {
-                            "schema": { "type": "object", "additionalProperties": false }
-                        }
-                    }
-                },
-                "responses": {
-                    "200": {
-                        "description": "The saved greeting.",
-                        "content": {
-                            "application/json": {
-                                "schema": { "$ref": "#/components/schemas/Greeting" }
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        "/app/v1/api/save-greeting": {
-            "post": {
-                "operationId": "save-greeting",
-                "x-rentnerproxy-access": { "permissionKey": "greeting-write" },
-                "requestBody": {
-                    "required": true,
-                    "content": {
-                        "application/json": {
-                            "schema": { "$ref": "#/components/schemas/Greeting" }
-                        }
-                    }
-                },
-                "responses": {
-                    "200": {
-                        "description": "The new greeting.",
-                        "content": {
-                            "application/json": {
-                                "schema": { "$ref": "#/components/schemas/Greeting" }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    },
+    "x-rentnerproxy-ui": { "routes": ["overview"], "dialogs": [], "events": [] },
+    "paths": {},
     "components": {
         "securitySchemes": {
             "AppCredential": {
                 "type": "http",
                 "scheme": "bearer",
                 "description": "Platform-issued credential scoped to the app installation and generation."
-            }
-        },
-        "schemas": {
-            "Greeting": {
-                "type": "object",
-                "required": ["greeting"],
-                "properties": {
-                    "greeting": {
-                        "type": "string",
-                        "minLength": 1,
-                        "maxLength": 120,
-                        "pattern": "^[^\\s\\x00-\\x1f\\x7f-\\x9f](?:[^\\x00-\\x1f\\x7f-\\x9f]*[^\\s\\x00-\\x1f\\x7f-\\x9f])?$"
-                    }
-                },
-                "additionalProperties": false
             }
         }
     }

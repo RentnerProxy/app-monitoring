@@ -1,4 +1,4 @@
-import { isGeneration, isRecord, isRecordId, readGreeting } from '@/lib/greeting.ts'
+import { isGeneration, isRecord, isRecordId } from '@/lib/guards.ts'
 
 interface Binding {
     readonly installId: string
@@ -27,7 +27,7 @@ function requestId() {
     return Array.from(random, (byte) => byte.toString(16).padStart(2, '0')).join('')
 }
 
-export function connectGreetingBridge(onContext: (context: Context | undefined) => void) {
+export function connectBridge(onContext: (context: Context | undefined) => void) {
     const control = new MessageChannel()
     const pending = new Map<string, (message?: Record<string, unknown>) => void>()
     let session: Session | undefined
@@ -113,7 +113,7 @@ export function connectGreetingBridge(onContext: (context: Context | undefined) 
             | {
                   type: 'apiRequest'
                   operationId: string
-                  payload: Record<string, string>
+                  payload: Record<string, unknown>
                   idempotencyKey: string
               },
         responseType: 'apiResult' | 'dialogResult',
@@ -141,27 +141,24 @@ export function connectGreetingBridge(onContext: (context: Context | undefined) 
     }
 
     return {
-        async greeting(
-            expectedSession: string,
-            operationId: 'get-greeting' | 'save-greeting',
-            payload: Record<string, string>,
-        ) {
+        /** Call an app operation through the host and return its JSON result. */
+        async call(expectedSession: string, operationId: string, payload: Record<string, unknown>) {
             const message = await exchange(
                 expectedSession,
                 { type: 'apiRequest', operationId, payload, idempotencyKey: requestId() },
                 'apiResult',
             )
             const result = message?.result
-            if (isRecord(result) && result.ok === true) {
-                const greeting = readGreeting(result.payload)
-                if (greeting !== undefined) return greeting
+            if (isRecord(result) && result.ok === true && isRecord(result.payload)) {
+                return result.payload
             }
-            throw new Error('Greeting operation unavailable')
+            throw new Error('App operation unavailable')
         },
-        async confirmSave(expectedSession: string) {
+        /** Ask the host to show one of the dialogs the app declares. */
+        async confirm(expectedSession: string, dialogId: string) {
             const message = await exchange(
                 expectedSession,
-                { type: 'dialog', dialogId: 'confirm-save' },
+                { type: 'dialog', dialogId },
                 'dialogResult',
             )
             return message?.outcome === 'confirmed'
@@ -169,7 +166,7 @@ export function connectGreetingBridge(onContext: (context: Context | undefined) 
         isCurrent(expectedSession: string) {
             return session !== undefined && sessionKey(session.binding) === expectedSession
         },
-        navigate(route: 'overview' | 'details') {
+        navigate(route: string) {
             session?.port.postMessage({ type: 'navigate', ...session.binding, route }, [])
         },
         close() {

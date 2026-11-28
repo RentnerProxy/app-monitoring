@@ -22,7 +22,7 @@ try {
     try {
         console.log('Local Platform stub running at ' + host.url.href)
         const code = await Promise.race([host.exited, stopped.promise])
-        if (code !== undefined) throw new Error('Greeting app stopped with exit code ' + code)
+        if (code !== undefined) throw new Error('Monitoring app stopped with exit code ' + code)
     } finally {
         await host.stop()
     }

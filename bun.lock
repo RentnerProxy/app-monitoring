@@ -6,7 +6,7 @@
       "name": "rentnerproxy-app-template",
       "dependencies": {
         "@rentnerkev/toasts": "3.9.1",
-        "@rentnerproxy/app-contracts": "1.1.0",
+        "@rentnerproxy/app-contracts": "1.2.0",
         "react": "19.3.1",
         "react-dom": "19.3.1",
       },
@@ -64,7 +64,7 @@
 
     "@rentnerkev/toasts": ["@rentnerkev/toasts@3.9.1", "", { "peerDependencies": { "lucide-react": "^1.0.0", "react": "^19.0.0", "react-dom": "^19.0.0" } }, "sha512-1lR/lWrjixPl2B0FILwJpXquwcMksRKQhPYSfR9zBwq4RBC9jb9G48jO25bjCeEoCrPqAhBnO6WP1fFApbtIWA=="],
 
-    "@rentnerproxy/app-contracts": ["@rentnerproxy/app-contracts@1.1.0", "", { "dependencies": { "zod": "^4.6.7" } }, "sha512-CHDPMvmzzvz+1KmSNfVo6Ww2vACyDYIitHd6ujrtA2ik4j5v0idK1vvn8TRotIB0q6C0Jo47q1VX6cMXh9oZDA=="],
+    "@rentnerproxy/app-contracts": ["@rentnerproxy/app-contracts@1.2.0", "", { "dependencies": { "zod": "^4.6.7" } }, "sha512-gEPtezkY5ahJH71OBb1SJLcb8lth9VvYquPwxIG2AIHESgkDYRBBIxko+Blw9nlZrZOo1wAswxsAmobUopZiLA=="],
 
     "@types/bun": ["@types/bun@1.4.5", "", { "dependencies": { "bun-types": "1.4.5" } }, "sha512-DpgwNI9z0L1S0gtb45QLCWgwCUcMLnsHYMJHQvpNj7erGiCGBvpggltAIeARrtobNMKMuy0UP7i56tKKgwFs/Q=="],
 
