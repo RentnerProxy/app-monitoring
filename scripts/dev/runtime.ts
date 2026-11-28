@@ -6,7 +6,7 @@ import { parseProtocolDocument } from '@rentnerproxy/app-contracts'
 
 import appConfig from '../../app.config.json'
 import { isRecord } from '../../src/lib/guards.ts'
-import { startDevCore } from './core.ts'
+import { startDevCore, type DevHost, type DevProbeScript } from './core.ts'
 import { provisionDevDatabase } from './database.ts'
 
 const timeoutMs = 5_000
@@ -20,6 +20,11 @@ interface RuntimeOptions {
     rejectContext?: boolean
     /** A PostgreSQL superuser URL. The stub then provisions the app database like the platform. */
     databaseAdminUrl?: string
+    /** Proxy hosts the stub lists and probes. */
+    hosts?: readonly DevHost[]
+    probe?: DevProbeScript
+    /** The database name for the provisioned roles and database. Defaults to dev. */
+    databaseName?: string
 }
 
 interface Scope {
@@ -34,6 +39,9 @@ export async function startDevRuntime({
     launcher = 'platform',
     rejectContext = false,
     databaseAdminUrl,
+    hosts,
+    probe,
+    databaseName = 'dev',
 }: RuntimeOptions) {
     if (process.platform !== 'linux') {
         throw new Error(
@@ -103,6 +111,20 @@ export async function startDevRuntime({
         })
     }
 
+    function callProvider(body: unknown, idempotencyKey: string = randomUUID(), scope?: Scope) {
+        return fetch('http://localhost/app/v1/providers/monitoring', {
+            unix: appSocket,
+            method: 'POST',
+            headers: {
+                ...headers(appCredential, scope),
+                'Content-Type': 'application/json',
+                'Idempotency-Key': idempotencyKey,
+            },
+            body: JSON.stringify(body),
+            signal: AbortSignal.timeout(timeoutMs),
+        })
+    }
+
     function stop() {
         stopping ??= (async () => {
             try {
@@ -134,6 +156,8 @@ export async function startDevRuntime({
             credential: coreCredential,
             context: parseProtocolDocument('PlatformContext', context),
             rejectContext,
+            ...(hosts && { hosts }),
+            ...(probe && { probe }),
         })
         const platform = core
         const descriptor = {
@@ -156,7 +180,7 @@ export async function startDevRuntime({
         if (databaseAdminUrl) {
             // Like the platform, hand the app a private URL file for its runtime role.
             const urlFile = join(cwd, 'database-url')
-            const url = await provisionDevDatabase(databaseAdminUrl, 'dev')
+            const url = await provisionDevDatabase(databaseAdminUrl, databaseName)
             await rm(urlFile, { force: true })
             await writeFile(urlFile, url + '\n', { mode: 0o400 })
             env.RENTNERPROXY_APP_DATABASE_URL_FILE = urlFile
@@ -198,10 +222,13 @@ export async function startDevRuntime({
                         installationId,
                         generation,
                         contextCalls: platform.contextCalls,
+                        /** The stub platform, to change its hosts and probe answers. */
+                        core: platform,
                         exited: launched.exited,
                         fetchApp,
                         fetchCore,
                         callOperation,
+                        callProvider,
                         stop,
                     }
                 }

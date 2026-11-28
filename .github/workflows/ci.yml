@@ -101,6 +101,8 @@ jobs:
 
             - name: Test packaged UI in Chromium
               shell: bash
+              env:
+                  APP_TEST_DATABASE_URL: postgres://postgres@127.0.0.1:5432/postgres
               run: |
                   node node_modules/@playwright/test/cli.js install --with-deps --only-shell chromium
                   bun --no-env-file --no-orphans .github/scripts/ci/browser-smoke.ts "$RUNNER_TEMP/package"

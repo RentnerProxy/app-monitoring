@@ -1,63 +1,45 @@
-import { randomUUID, timingSafeEqual } from 'node:crypto'
 import { chmodSync } from 'node:fs'
 
-import appConfig from '../../app.config.json'
-import { protocolVersion, readBootstrap } from './bootstrap.ts'
+import { readBootstrap } from './bootstrap.ts'
+import { openAppDatabase } from './database.ts'
+import { createHandler, problem } from './http.ts'
 import { maxJsonSize } from './json.ts'
+import { createMonitoringService } from './monitoring/service.ts'
 import { createPlatformClient } from './platform-client.ts'
 import { verifyPlatformContextService } from './platform-context.ts'
 
-function problem(status: number, code: string, title: string): Response {
-    return Response.json(
-        { type: `urn:rentnerproxy:problem:${code}`, code, status, title, requestId: randomUUID() },
-        {
-            status,
-            headers: { 'Content-Type': 'application/problem+json' },
-        },
-    )
-}
-
-function methodNotAllowed(method: string): Response {
-    return new Response(null, { status: 405, headers: { Allow: method } })
+/** Log a failure by name only: messages may carry connection details. */
+function log(event: string, detail?: Record<string, unknown>) {
+    console.error(JSON.stringify({ event, ...detail }))
 }
 
 async function start(): Promise<void> {
     const bootstrap = await readBootstrap()
-    await verifyPlatformContextService(createPlatformClient(bootstrap), bootstrap)
+    const platform = createPlatformClient(bootstrap)
+    await verifyPlatformContextService(platform, bootstrap)
     const { appSocket, appAuthorization, installationId } = bootstrap
-    const generation = String(bootstrap.generation)
 
+    // The platform provides the database of an app that declares data. The packaging checks run
+    // the app without one: it stays ready, answers 503 for its operations and checks nothing.
+    const sql = process.env.RENTNERPROXY_APP_DATABASE_URL_FILE ? await openAppDatabase() : undefined
+    if (sql) await sql`SELECT 1 FROM app.host_check_policies LIMIT 1`
+    const service = sql ? createMonitoringService({ sql, platform, log }) : undefined
+
+    const handler = createHandler({
+        appAuthorization,
+        installationId,
+        generation: String(bootstrap.generation),
+        services: service?.services,
+        log,
+    })
     const previousMask = process.umask(0o117)
+    let server: ReturnType<typeof Bun.serve>
     try {
-        const server = Bun.serve({
+        server = Bun.serve({
             unix: appSocket,
             development: false,
             maxRequestBodySize: maxJsonSize,
-            fetch(request) {
-                const authorization = Buffer.from(request.headers.get('Authorization') ?? '')
-                if (
-                    authorization.length !== appAuthorization.length ||
-                    !timingSafeEqual(authorization, appAuthorization) ||
-                    request.headers.get('X-App-Installation') !== installationId ||
-                    request.headers.get('X-App-Generation') !== generation
-                ) {
-                    return problem(403, 'scopeDenied', 'Installation context rejected')
-                }
-                const url = new URL(request.url)
-                if (url.search) return problem(404, 'notFound', 'Operation not found')
-                if (url.pathname === '/app/v1/health' || url.pathname === '/app/v1/ready') {
-                    if (request.method !== 'GET') return methodNotAllowed('GET')
-                    return url.pathname === '/app/v1/health'
-                        ? Response.json({ healthy: true })
-                        : Response.json({
-                              ready: true,
-                              protocolVersion,
-                              dataVersion: appConfig.data.targetVersion,
-                              providers: [],
-                          })
-                }
-                return problem(404, 'notFound', 'Operation not found')
-            },
+            fetch: handler,
             error() {
                 return problem(500, 'internalError', 'Monitoring operation failed')
             },
@@ -71,6 +53,23 @@ async function start(): Promise<void> {
     } finally {
         process.umask(previousMask)
     }
+    service?.scheduler.start()
+
+    let stopping: Promise<void> | undefined
+    const stop = () => {
+        stopping ??= (async () => {
+            // Give the leases back before the connections close; the platform drains within seconds.
+            await service?.scheduler.stop().catch(() => undefined)
+            await server.stop(true).catch(() => undefined)
+            await sql?.close({ timeout: 1 }).catch(() => undefined)
+        })().finally(() => process.exit(0))
+        return stopping
+    }
+    process.once('SIGTERM', stop)
+    process.once('SIGINT', stop)
 }
 
-await start().catch(() => process.exit(1))
+await start().catch((error: unknown) => {
+    log('start.failed', { reason: error instanceof Error ? error.name : 'unknown' })
+    process.exit(1)
+})

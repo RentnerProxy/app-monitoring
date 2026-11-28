@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import openapi from '../../api/openapi.json'
 import { isRecord, isRecordId } from '../../src/lib/guards.ts'
 
+import type { DevHost, DevProbeScript } from './core.ts'
 import { startDevRuntime } from './runtime.ts'
 
 interface DevHostOptions {
@@ -10,6 +11,9 @@ interface DevHostOptions {
     executable?: string
     dataDirectory: string
     databaseAdminUrl?: string
+    hosts?: readonly DevHost[]
+    probe?: DevProbeScript
+    databaseName?: string
     port?: number
 }
 
@@ -101,6 +105,9 @@ export async function startDevHost({
     executable,
     dataDirectory,
     databaseAdminUrl,
+    hosts,
+    probe,
+    databaseName,
     port = 0,
 }: DevHostOptions) {
     for (const filename of assets.keys()) {
@@ -124,6 +131,9 @@ export async function startDevHost({
         dataDirectory,
         ...(executable && { executable }),
         ...(databaseAdminUrl && { databaseAdminUrl }),
+        ...(hosts && { hosts }),
+        ...(probe && { probe }),
+        ...(databaseName && { databaseName }),
     })
 
     try {

@@ -17,9 +17,12 @@
     "entrypoint": "bin/app",
     "api": "api/openapi.json",
     "ui": { "entrypoint": "ui/index.html", "slots": ["navigation"] },
-    "providers": [],
-    "capabilities": [],
-    "permissions": [],
+    "providers": ["monitoring"],
+    "capabilities": [
+        { "id": "proxy.hosts.read.v1", "scope": "proxyHosts" },
+        { "id": "diagnostics.upstream.probe.v2", "scope": "proxyHosts" }
+    ],
+    "permissions": ["monitoring-read", "monitoring-write"],
     "data": {
         "targetVersion": 1,
         "readVersions": [1],
