@@ -272,7 +272,7 @@ export async function runWithPlatform(
             installationId: 'monitoring-fixture',
             generation,
             runtimeProfile: app.requires.runtimeProfile,
-            versions: { appProtocol: '1.0.0', platformApi: '1.0.0', uiBridge: '1.0.0' },
+            versions: { appProtocol: '1.1.0', platformApi: '1.1.0', uiBridge: '1.1.0' },
             capabilities: app.capabilities,
         }),
     })

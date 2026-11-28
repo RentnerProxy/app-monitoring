@@ -63,7 +63,7 @@ test('Readiness registers the monitoring provider and is a valid SDK document', 
     const body = parseProtocolDocument('AppReadiness', await (await call('/app/v1/ready')).json())
     expect(body).toMatchObject({
         ready: true,
-        protocolVersion: '1.0.0',
+        protocolVersion: '1.1.0',
         dataVersion: app.data.targetVersion,
         providers: [{ id: 'monitoring', profile: 'monitoring', version: '1.0.0' }],
     })

@@ -1,6 +1,6 @@
 # RentnerProxy Monitoring
 
-Official RentnerProxy app that watches the availability of proxy host upstreams, records outages and shows each host's state in the Proxy Hosts table. The app ID is `rentnerproxy.monitoring`. It is built on [app-template](https://github.com/RentnerProxy/app-template) and the [App SDK](https://www.npmjs.com/package/@rentnerproxy/app-contracts) contract 1.2.0.
+Official RentnerProxy app that watches the availability of proxy host upstreams, records outages and shows each host's state in the Proxy Hosts table. The app ID is `rentnerproxy.monitoring`. It is built on [app-template](https://github.com/RentnerProxy/app-template) and the [App SDK](https://www.npmjs.com/package/@rentnerproxy/app-contracts) contract 1.4.1.
 
 ## What it does
 
@@ -15,9 +15,17 @@ Official RentnerProxy app that watches the availability of proxy host upstreams,
 
 `migrations/0002-handoff-incidents.sql` adds `incident_outbox`: what each outage owes platform notifications, written by triggers in the transaction that opens, ends or deletes the outage.
 
+## Protocol version
+
+The manifest requires `platformApi`, `appProtocol` and `uiBridge` `>=1.1.0 <2.0.0`, because the app uses the handoff abort and availability of protocol 1.1.0 and the filtered list results of `get-overview`. A platform below 1.1.0 refuses to install it. The platform tells each app the lower bound of its manifest ranges, so the app runs with 1.1.0: it derives that with `negotiateVersions` from the package, accepts exactly those versions in the bootstrap and reports exactly the negotiated `appProtocol` at readiness. The provider API (`1.0.0`) and the UI bridge messages (`1.0.0`) keep their own wire versions.
+
 ## Legacy handoff and incidents
 
-Built-in monitoring runs in the platform until the app owns it, so the engine stays frozen from the first start. The app inspects the handoff, begins it, reads every part of the `rentnerproxy.monitoring` version 1 export, validates it (format, column order, part order, types, bounds and the counts of the end part) and imports policies, observations and incidents 1:1 in one database transaction. Only then does it commit at the platform, record the ownership and thaw the engine. A crash at any point resumes without duplicating a row, and an invalid export is recorded as failed, imports nothing and is never committed: the platform keeps built-in monitoring paused until the installation is removed, as the App API has no abort of its own.
+Built-in monitoring runs in the platform until the app owns it, so the engine stays frozen from the first start. The app inspects the handoff, begins it, reads every part of the `rentnerproxy.monitoring` version 1 export, validates it (format, column order, part order, types, bounds and the counts of the end part) and imports policies, observations and incidents 1:1 in one database transaction. Only then does it commit at the platform, record the ownership and thaw the engine. A crash at any point resumes without duplicating a row.
+
+The handoff status tells whether the platform offers a source (`offered`), so the app does not poll begin. A fresh installation without built-in policies gets the empty export, which is imported, committed and thaws the engine. While the platform offers no source, the app begins nothing and the engine stays frozen; what happens once the platform no longer ships built-in monitoring is decided in a later phase.
+
+An export the app cannot use is refused: it imports nothing and is never committed. The app records the refusal with the digest, then calls `abortLegacyHandoff` with that digest and a reason (`invalidExport` for a format or constraint violation, `unsupportedFormat` for an unknown format or version, `importFailed` for a storage failure that no retry fixes). The detail names positions and columns, never values, in one line of at most 500 characters. The abort uses one key per digest and repeats from the record after a failure or restart; a committed handoff (`handoffCommitted`) is finished locally only if this app imported that export, and another digest (`conflict`) makes the app inspect again. After the abort the platform owns monitoring again and checks the hosts itself, so the engine stays frozen and probes nothing. The same digest is never read again, and the app looks for another export only after an hour (the local record marks the refusal, and a platform that already has the domain back with its `refused` set confirms an abort whose answer was lost), so an export that stays invalid does not loop. An export with a new digest is imported as usual.
 
 After the commit the app asserts its outages through `SetIncident` in the `host-availability` category. An exported open outage continues under its exported ID and ends when the engine's own observations meet the policy's recovery threshold, like any other outage. Every other outage is opened and resolved under an idempotency key derived from the incident and the state, so restarts, retries and a second process notify nobody twice.
 

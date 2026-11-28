@@ -1,23 +1,36 @@
-import { parseProtocolDocument } from '@rentnerproxy/app-contracts'
+import {
+    currentProtocolVersion,
+    negotiateVersions,
+    parseProtocolDocument,
+} from '@rentnerproxy/app-contracts'
 
 import { isRecord } from '@/lib/guards.ts'
 
 import appConfig from '../../app.config.json'
 import { readJson } from './json.ts'
 
-export const protocolVersion = '1.0.0'
-const supportedVersions = {
-    appProtocol: protocolVersion,
-    platformApi: '1.0.0',
-    uiBridge: '1.0.0',
-}
+/**
+ * The protocol versions this app runs with: the lower bounds of its manifest's `requires` ranges,
+ * which `negotiateVersions` derives for the platform and for the app alike. The offer is the
+ * protocol this build speaks, so a manifest that asks for more than the build knows throws.
+ */
+export const supportedVersions = negotiateVersions(appConfig.requires, {
+    platformApi: currentProtocolVersion,
+    appProtocol: currentProtocolVersion,
+    uiBridge: currentProtocolVersion,
+})
+export type SupportedVersions = typeof supportedVersions
 
-export function matchesVersions(value: unknown, expected: typeof supportedVersions): boolean {
+/** The protocol version the app reports at readiness: exactly the negotiated one. */
+export const protocolVersion = supportedVersions.appProtocol
+
+export function matchesVersions(value: unknown, expected: SupportedVersions): boolean {
     return (
         isRecord(value) &&
         Object.keys(value).length === 3 &&
         value.appProtocol === expected.appProtocol &&
         value.platformApi === expected.platformApi &&
+        // The app declares a UI, so a bridge version is always negotiated.
         value.uiBridge === expected.uiBridge
     )
 }
@@ -32,17 +45,15 @@ function bootstrapStream() {
     throw new Error('Missing bootstrap')
 }
 
-export async function readBootstrap() {
+/** Validate a bootstrap descriptor and keep only what the app needs. */
+export function parseBootstrap(document: unknown) {
     // The contract checks the descriptor shape, socket paths and distinct credentials.
-    const value = parseProtocolDocument('BootstrapDescriptor', await readJson(bootstrapStream()))
-    const { requires } = appConfig
+    const value = parseProtocolDocument('BootstrapDescriptor', document)
     if (
         value.appId !== appConfig.id ||
-        value.runtimeProfile !== requires.runtimeProfile ||
-        !matchesVersions(value.versions, supportedVersions) ||
-        !Bun.semver.satisfies(supportedVersions.appProtocol, requires.appProtocol) ||
-        !Bun.semver.satisfies(supportedVersions.platformApi, requires.platformApi) ||
-        !Bun.semver.satisfies(supportedVersions.uiBridge, requires.uiBridge)
+        value.runtimeProfile !== appConfig.requires.runtimeProfile ||
+        // Exactly the negotiated versions: a platform that tells another version is refused.
+        !matchesVersions(value.versions, supportedVersions)
     ) {
         throw new Error('Invalid bootstrap')
     }
@@ -57,4 +68,8 @@ export async function readBootstrap() {
         coreSocket: value.coreSocket,
         coreAuthorization: `Bearer ${value.coreCredential}`,
     }
+}
+
+export async function readBootstrap() {
+    return parseBootstrap(await readJson(bootstrapStream()))
 }
