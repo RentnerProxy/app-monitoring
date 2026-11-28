@@ -1,4 +1,4 @@
-import type { Availability } from './overview.ts'
+import type { Availability, OverviewSummary } from './overview.ts'
 
 export const copy = {
     en: {
@@ -8,12 +8,7 @@ export const copy = {
         errorTitle: 'Monitoring unavailable',
         loadError: 'The hosts could not be read. The app tries again in a moment.',
         empty: 'No proxy hosts are known yet.',
-        summary: (totals: {
-            hosts: number
-            monitored: number
-            healthy: number
-            unhealthy: number
-        }) =>
+        summary: (totals: OverviewSummary) =>
             `${totals.monitored} of ${totals.hosts} hosts monitored, ${totals.healthy} healthy, ${totals.unhealthy} unhealthy`,
         host: 'Host',
         state: 'State',
@@ -38,12 +33,7 @@ export const copy = {
         errorTitle: 'Monitoring nicht verfügbar',
         loadError: 'Die Hosts konnten nicht gelesen werden. Die App versucht es gleich erneut.',
         empty: 'Es sind noch keine Proxy-Hosts bekannt.',
-        summary: (totals: {
-            hosts: number
-            monitored: number
-            healthy: number
-            unhealthy: number
-        }) =>
+        summary: (totals: OverviewSummary) =>
             `${totals.monitored} von ${totals.hosts} Hosts überwacht, ${totals.healthy} gesund, ${totals.unhealthy} gestört`,
         host: 'Host',
         state: 'Zustand',

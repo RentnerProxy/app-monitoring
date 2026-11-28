@@ -68,11 +68,11 @@ export interface PolicyStore {
         expectedVersion: string | null
         settings: MonitoringSettings
     }): Promise<SaveResult>
-    /** One page of known hosts by ID, and how many hosts are known. */
+    /** One page of known hosts by ID, after the host ID `cursor`. */
     readOverview(
         limit: number,
         cursor: string | undefined,
-    ): Promise<{ entries: OverviewEntry[]; nextCursor: string | null; hostCount: number }>
+    ): Promise<{ entries: OverviewEntry[]; nextCursor: string | null }>
     /** Every monitored policy by host ID, at most `limit`. */
     readMonitored(limit: number): Promise<MonitoredRow[]>
     readHistory(query: HistoryQuery): Promise<History | null>
@@ -210,8 +210,6 @@ export function createPolicyStore(sql: SQL): PolicyStore {
                     AND (${cursor ?? null}::text IS NULL OR h.host_id > ${cursor ?? null}::text)
                 ORDER BY h.host_id
                 LIMIT ${limit + 1}`
-            const [count] = await sql`
-                SELECT count(*)::int AS total FROM app.proxy_hosts WHERE missing_since IS NULL`
             const page = rows.slice(0, limit) as Record<string, unknown>[]
             return {
                 entries: page.map((row) => ({
@@ -223,7 +221,6 @@ export function createPolicyStore(sql: SQL): PolicyStore {
                         row.id === null ? null : toPolicy({ ...row, proxy_host_id: row.host_id }),
                 })),
                 nextCursor: rows.length > limit ? String(page.at(-1)?.host_id) : null,
-                hostCount: Number(count?.total ?? 0),
             }
         },
 

@@ -11,6 +11,11 @@ interface Operation {
     'x-rentnerproxy-access': {
         permissionKey: string
         resource?: { capability: { id: string; scope: string }; resourceIdField: string }
+        results?: {
+            capability: { id: string; scope: string }
+            listField: string
+            resourceIdField: string
+        }
     }
     requestBody: { content: { 'application/json': { schema: Json } } }
     responses: { '200': { content: { 'application/json': { schema: Json } } } }
@@ -173,8 +178,13 @@ test('Operations on one host are scoped to that host by the platform', () => {
     for (const { post } of Object.values(paths)) {
         const { resource } = post['x-rentnerproxy-access']
         if (post.operationId === 'get-overview') {
-            // The overview lists every known host: only the read permission guards it.
+            // The overview is a list: the platform keeps the hosts the user may see.
             expect(resource).toBeUndefined()
+            expect(post['x-rentnerproxy-access'].results).toEqual({
+                capability: { id: 'proxy.hosts.read.v1', scope: 'proxyHosts' },
+                listField: 'hosts',
+                resourceIdField: 'hostId',
+            })
             continue
         }
         expect(resource?.resourceIdField).toBe('hostId')
@@ -242,4 +252,136 @@ test('The validator checks types, bounds, patterns, enums, shapes and nulls', ()
         expect(ok(value)).toBe(false)
     }
     expect(() => validateJson({ format: 'uuid' }, 'x', {})).toThrow()
+})
+
+// The platform's reading of x-rentnerproxy-access and of a filterable list response, ported from
+// core/src/app_manager/ui/package.rs (read_operation, filterable_response). An operation that
+// fails here is dropped by the gateway.
+const fieldName = /^[A-Za-z][A-Za-z0-9_]{0,63}$/u
+const accessMembers = new Set(['permissionKey', 'resource', 'results'])
+
+function expanded(schema: unknown): Json {
+    if (typeof schema === 'object' && schema !== null && '$ref' in schema) {
+        const name = String((schema as Json).$ref).replace('#/components/schemas/', '')
+        return expanded((openapi.components.schemas as Json)[name])
+    }
+    const copy: Json = {}
+    for (const [key, value] of Object.entries(schema as Json)) {
+        if (key === 'properties') {
+            copy[key] = Object.fromEntries(
+                Object.entries(value as Json).map(([name, child]) => [name, expanded(child)]),
+            )
+        } else if (key === 'items') {
+            copy[key] = expanded(value)
+        } else {
+            copy[key] = value
+        }
+    }
+    return copy
+}
+
+const composed = (schema: Json) => ['allOf', 'anyOf', 'oneOf'].some((key) => key in schema)
+
+function filterable(schema: unknown, results: { listField: string; resourceIdField: string }) {
+    const root = expanded(schema)
+    const properties = root.properties as Record<string, Json> | undefined
+    if (
+        !properties ||
+        root.type !== 'object' ||
+        composed(root) ||
+        root.additionalProperties !== false ||
+        Object.keys(properties).some((key) => key !== results.listField && key !== 'nextCursor')
+    ) {
+        return false
+    }
+    const cursor = properties.nextCursor
+    if (cursor) {
+        const type = JSON.stringify(cursor.type)
+        const nullable = type === '["string","null"]' || type === '["null","string"]'
+        if (composed(cursor) || !(cursor.type === 'string' || nullable)) return false
+    }
+    const list = properties[results.listField]
+    const item = list?.items as Json | undefined
+    return (
+        list?.type === 'array' &&
+        !composed(list) &&
+        item?.type === 'object' &&
+        !composed(item) &&
+        Array.isArray(item.required) &&
+        item.required.includes(results.resourceIdField) &&
+        (item.properties as Record<string, Json>)[results.resourceIdField]?.type === 'string'
+    )
+}
+
+test.each(Object.values(paths).map(({ post }) => [post.operationId, post] as const))(
+    'The gateway reads the access declaration of %s',
+    (_id, post) => {
+        const access = post['x-rentnerproxy-access']
+        expect(Object.keys(access).every((key) => accessMembers.has(key))).toBe(true)
+        const grants = app.capabilities as { id: string; scope: string }[]
+        for (const member of [access.resource, access.results]) {
+            if (!member) continue
+            expect(fieldName.test(member.resourceIdField)).toBe(true)
+            expect(grants).toContainEqual(member.capability)
+        }
+        if (access.results) {
+            expect(fieldName.test(access.results.listField)).toBe(true)
+            const schema = post.responses['200'].content['application/json'].schema
+            expect(filterable(schema, access.results)).toBe(true)
+        }
+    },
+)
+
+test('Only the overview filters a list, and its response has exactly the list and the cursor', () => {
+    const filtered = Object.values(paths)
+        .filter(({ post }) => post['x-rentnerproxy-access'].results)
+        .map(({ post }) => post.operationId)
+    expect(filtered).toEqual(['get-overview'])
+    const schema = expanded((openapi.components.schemas as Json).Overview) as {
+        properties: Json
+    }
+    expect(Object.keys(schema.properties).toSorted()).toEqual(['hosts', 'nextCursor'])
+    expect(schema.properties.nextCursor).toMatchObject({ type: ['string', 'null'] })
+})
+
+test('The platform rules refuse what would make it drop the operation', () => {
+    const results = { listField: 'hosts', resourceIdField: 'hostId' }
+    const item = {
+        type: 'object',
+        required: ['hostId'],
+        properties: { hostId: { type: 'string' } },
+    }
+    const good = {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+            hosts: { type: 'array', items: item },
+            nextCursor: { type: ['string', 'null'] },
+        },
+    }
+    expect(filterable(good, results)).toBe(true)
+    const broken: Json[] = [
+        { ...good, additionalProperties: true },
+        { ...good, additionalProperties: undefined },
+        { ...good, properties: { ...good.properties, totals: { type: 'object' } } },
+        { ...good, oneOf: [{ type: 'object' }] },
+        { ...good, properties: { ...good.properties, nextCursor: { type: 'integer' } } },
+        {
+            ...good,
+            properties: { ...good.properties, nextCursor: { type: ['string', 'integer'] } },
+        },
+        { ...good, properties: { hosts: { type: 'array', items: { ...item, required: [] } } } },
+        {
+            ...good,
+            properties: {
+                hosts: {
+                    type: 'array',
+                    items: { ...item, properties: { hostId: { type: 'integer' } } },
+                },
+            },
+        },
+        { ...good, properties: { hosts: { type: 'object', items: item } } },
+        { ...good, properties: { nextCursor: { type: 'string' } } },
+    ]
+    for (const schema of broken) expect(filterable(schema, results)).toBe(false)
 })

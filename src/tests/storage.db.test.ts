@@ -769,7 +769,6 @@ databaseTest(
             const page = await policies.readOverview(2, undefined)
             expect(page.entries.map((entry) => entry.hostId)).toEqual(['host-1', 'host-2'])
             expect(page.nextCursor).toBe('host-2')
-            expect(page.hostCount).toBe(3)
             const rest = await policies.readOverview(2, page.nextCursor ?? undefined)
             expect(rest.entries.map((entry) => entry.hostId)).toEqual(['host-3'])
             expect(rest.nextCursor).toBeNull()

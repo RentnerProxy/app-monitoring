@@ -3,6 +3,7 @@ import type { SQL } from 'bun'
 import type { AppServices } from '../http.ts'
 import type { PlatformClient } from '../platform-client.ts'
 import { createCheckStore } from './checks.ts'
+import { createCursorCodec } from './cursor.ts'
 import { createHostDirectory } from './directory.ts'
 import { createHostStore } from './hosts.ts'
 import { runOperation } from './operations.ts'
@@ -21,6 +22,7 @@ interface ServiceOptions {
 /** Wire storage, platform calls, scheduler, operations and provider of one running generation. */
 export function createMonitoringService({ sql, platform, log }: ServiceOptions) {
     const policies = createPolicyStore(sql)
+    const cursors = createCursorCodec()
     const ports = createPlatformPorts(platform)
     const directory = createHostDirectory(ports, createHostStore(sql))
     const scheduler = createScheduler({
@@ -34,6 +36,7 @@ export function createMonitoringService({ sql, platform, log }: ServiceOptions) 
         operation: (id, input, signal) =>
             runOperation(id, input, {
                 store: policies,
+                cursors,
                 directory,
                 signal,
                 changed: () => scheduler.wake(),

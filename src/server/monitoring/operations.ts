@@ -3,6 +3,7 @@ import { validateJson } from '@/lib/json-schema.ts'
 import { MONITORING_DEFAULTS } from '@/lib/monitoring/config.ts'
 import { withDefaults, type MonitoringSettings } from '@/lib/monitoring/settings.ts'
 
+import type { CursorCodec } from './cursor.ts'
 import type { HostDirectory } from './directory.ts'
 import type { PolicyStore } from './policies.ts'
 import { availabilityOfPolicy, isChecked, policyView } from './view.ts'
@@ -22,6 +23,8 @@ export class OperationError extends Error {
 export interface OperationDeps {
     store: PolicyStore
     directory: Pick<HostDirectory, 'find'>
+    /** Seals the page cursors of the overview. */
+    cursors: CursorCodec
     /** Record that a host policy changed. Failing must not fail the change. */
     audit?: (hostId: string, version: string) => Promise<void>
     /** A policy changed: due checks may have changed too. */
@@ -52,29 +55,15 @@ const handlers: Record<string, Handler> = {
     async 'get-overview'(input, deps) {
         const now = (deps.now ?? (() => new Date()))()
         const limit = typeof input.limit === 'number' ? input.limit : 50
-        const cursor = typeof input.cursor === 'string' ? input.cursor : undefined
-        const page = await deps.store.readOverview(limit, cursor)
-        const monitored = await deps.store.readMonitored(1_000)
-        const totals = {
-            hosts: page.hostCount,
-            monitored: monitored.length,
-            healthy: 0,
-            unhealthy: 0,
-            unknown: 0,
-            stale: 0,
-        }
-        for (const { policy, host } of monitored) {
-            const availability = availabilityOfPolicy(policy, host, now)
-            if (
-                availability === 'healthy' ||
-                availability === 'unhealthy' ||
-                availability === 'stale'
-            ) {
-                totals[availability] += 1
-            } else {
-                totals.unknown += 1
-            }
-        }
+        const after =
+            typeof input.cursor === 'string'
+                ? await deps.cursors.decode(input.cursor).catch(() => {
+                      throw new OperationError(400, 'invalidCursor', 'The cursor is not valid')
+                  })
+                : undefined
+        const page = await deps.store.readOverview(limit, after)
+        // The platform keeps the hosts the user may see, so nothing but the list and the cursor
+        // leaves here: no counts, and a cursor that does not reveal the ID of a hidden host.
         return {
             hosts: page.entries.map(({ hostId, hostname, hostEnabled, domains, policy }) => {
                 const host = { enabled: hostEnabled, domains }
@@ -92,8 +81,8 @@ const handlers: Record<string, Handler> = {
                     nextCheckAt: policy && isChecked(policy, host) ? iso(policy.nextCheckAt) : null,
                 }
             }),
-            nextCursor: page.nextCursor,
-            totals,
+            nextCursor:
+                page.nextCursor === null ? null : await deps.cursors.encode(page.nextCursor),
         }
     },
 

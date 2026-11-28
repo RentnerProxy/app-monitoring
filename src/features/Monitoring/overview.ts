@@ -13,13 +13,14 @@ export type Availability =
 export interface OverviewHost {
     hostId: string
     hostname: string
+    monitored: boolean
     availability: Availability
     lastCheckedAt: string | null
     lastDurationMs: number | null
     lastHttpStatus: number | null
 }
 
-export interface OverviewTotals {
+export interface OverviewSummary {
     hosts: number
     monitored: number
     healthy: number
@@ -31,7 +32,6 @@ export interface OverviewTotals {
 export interface OverviewPage {
     hosts: OverviewHost[]
     nextCursor: string | null
-    totals: OverviewTotals
 }
 
 const availabilities = new Set<string>([
@@ -45,21 +45,47 @@ const availabilities = new Set<string>([
     'not_checked',
 ])
 
-const totalNames = ['hosts', 'monitored', 'healthy', 'unhealthy', 'unknown', 'stale'] as const
-
 const nullableNumber = (value: unknown) => (typeof value === 'number' ? value : null)
+
+/**
+ * Count the hosts the platform let through. A host is monitored when its policy is on; a monitored
+ * host is healthy, unhealthy or stale by its availability, and unknown otherwise.
+ */
+export function summarize(hosts: readonly OverviewHost[]): OverviewSummary {
+    const summary = {
+        hosts: hosts.length,
+        monitored: 0,
+        healthy: 0,
+        unhealthy: 0,
+        unknown: 0,
+        stale: 0,
+    }
+    for (const host of hosts) {
+        if (!host.monitored) continue
+        summary.monitored += 1
+        if (
+            host.availability === 'healthy' ||
+            host.availability === 'unhealthy' ||
+            host.availability === 'stale'
+        ) {
+            summary[host.availability] += 1
+        } else {
+            summary.unknown += 1
+        }
+    }
+    return summary
+}
 
 /** Read the result of `get-overview`; anything that does not match is no page. */
 export function readOverviewPage(value: unknown): OverviewPage | undefined {
-    if (!isRecord(value) || !Array.isArray(value.hosts) || !isRecord(value.totals)) return
-    const { totals } = value
-    if (totalNames.some((name) => typeof totals[name] !== 'number')) return
+    if (!isRecord(value) || !Array.isArray(value.hosts)) return
     const hosts: OverviewHost[] = []
     for (const entry of value.hosts) {
         if (
             !isRecord(entry) ||
             typeof entry.hostId !== 'string' ||
             typeof entry.hostname !== 'string' ||
+            typeof entry.monitored !== 'boolean' ||
             typeof entry.availability !== 'string' ||
             !availabilities.has(entry.availability)
         ) {
@@ -68,6 +94,7 @@ export function readOverviewPage(value: unknown): OverviewPage | undefined {
         hosts.push({
             hostId: entry.hostId,
             hostname: entry.hostname,
+            monitored: entry.monitored,
             availability: entry.availability as Availability,
             lastCheckedAt: typeof entry.lastCheckedAt === 'string' ? entry.lastCheckedAt : null,
             lastDurationMs: nullableNumber(entry.lastDurationMs),
@@ -77,13 +104,5 @@ export function readOverviewPage(value: unknown): OverviewPage | undefined {
     return {
         hosts,
         nextCursor: typeof value.nextCursor === 'string' ? value.nextCursor : null,
-        totals: {
-            hosts: Number(totals.hosts),
-            monitored: Number(totals.monitored),
-            healthy: Number(totals.healthy),
-            unhealthy: Number(totals.unhealthy),
-            unknown: Number(totals.unknown),
-            stale: Number(totals.stale),
-        },
     }
 }

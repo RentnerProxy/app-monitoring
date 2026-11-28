@@ -3,7 +3,7 @@ import { expect, test } from 'bun:test'
 import openapi from '../../api/openapi.json'
 import { validateJson } from '../lib/json-schema.ts'
 import { copy } from '../features/Monitoring/copy.ts'
-import { readOverviewPage } from '../features/Monitoring/overview.ts'
+import { readOverviewPage, summarize, type OverviewHost } from '../features/Monitoring/overview.ts'
 
 const page = {
     hosts: [
@@ -34,8 +34,7 @@ const page = {
             nextCheckAt: null,
         },
     ],
-    nextCursor: 'host-2',
-    totals: { hosts: 2, monitored: 1, healthy: 1, unhealthy: 0, unknown: 0, stale: 0 },
+    nextCursor: 'opaque-cursor',
 }
 
 test('The page reads what the operation answers', () => {
@@ -47,6 +46,7 @@ test('The page reads what the operation answers', () => {
             {
                 hostId: 'host-1',
                 hostname: 'app.example.net',
+                monitored: true,
                 availability: 'healthy',
                 lastCheckedAt: '2026-06-01T12:00:00.000Z',
                 lastDurationMs: 12,
@@ -55,14 +55,14 @@ test('The page reads what the operation answers', () => {
             {
                 hostId: 'host-2',
                 hostname: 'off.example.net',
+                monitored: false,
                 availability: 'disabled',
                 lastCheckedAt: null,
                 lastDurationMs: null,
                 lastHttpStatus: null,
             },
         ],
-        nextCursor: 'host-2',
-        totals: page.totals,
+        nextCursor: 'opaque-cursor',
     })
 })
 
@@ -71,7 +71,7 @@ test('Anything else is no page', () => {
         null,
         [],
         {},
-        { ...page, totals: { hosts: 1 } },
+        { ...page, hosts: [{ ...page.hosts[0], monitored: 'yes' }] },
         { ...page, hosts: [{ ...page.hosts[0], availability: 'great' }] },
         { ...page, hosts: [{ ...page.hosts[0], hostname: 1 }] },
         { ...page, hosts: 'all' },
@@ -89,4 +89,53 @@ test('Every availability the app reports has a label in both languages', () => {
         }
         expect(Object.keys(language.availability).toSorted()).toEqual(states.toSorted())
     }
+})
+
+function host(availability: OverviewHost['availability'], monitored = true): OverviewHost {
+    return {
+        hostId: crypto.randomUUID(),
+        hostname: 'h.example.net',
+        monitored,
+        availability,
+        lastCheckedAt: null,
+        lastDurationMs: null,
+        lastHttpStatus: null,
+    }
+}
+
+test('The summary counts the hosts that were loaded', () => {
+    expect(summarize([])).toEqual({
+        hosts: 0,
+        monitored: 0,
+        healthy: 0,
+        unhealthy: 0,
+        unknown: 0,
+        stale: 0,
+    })
+    expect(
+        summarize([
+            host('healthy'),
+            host('healthy'),
+            host('unhealthy'),
+            host('stale'),
+            host('unknown'),
+            host('not_checked'),
+            host('host_disabled'),
+            host('domain_removed'),
+            host('disabled', false),
+            host('disabled', false),
+        ]),
+    ).toEqual({ hosts: 10, monitored: 8, healthy: 2, unhealthy: 1, unknown: 4, stale: 1 })
+})
+
+test('A host that is not monitored counts only as a host', () => {
+    // Whatever its availability says: only monitored hosts count towards a state.
+    expect(summarize([host('healthy', false), host('unhealthy', false)])).toEqual({
+        hosts: 2,
+        monitored: 0,
+        healthy: 0,
+        unhealthy: 0,
+        unknown: 0,
+        stale: 0,
+    })
 })

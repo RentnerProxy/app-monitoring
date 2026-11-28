@@ -18,9 +18,17 @@
         "/app/v1/api/get-overview": {
             "post": {
                 "operationId": "get-overview",
-                "summary": "List the known proxy hosts with their monitoring state, one page at a time.",
+                "summary": "List the known proxy hosts with their monitoring state, one page at a time. The platform shows each user only the hosts the user may see.",
                 "x-rentnerproxy-access": {
-                    "permissionKey": "monitoring-read"
+                    "permissionKey": "monitoring-read",
+                    "results": {
+                        "capability": {
+                            "id": "proxy.hosts.read.v1",
+                            "scope": "proxyHosts"
+                        },
+                        "listField": "hosts",
+                        "resourceIdField": "hostId"
+                    }
                 },
                 "requestBody": {
                     "required": true,
@@ -194,14 +202,16 @@
                     "cursor": {
                         "type": "string",
                         "description": "The nextCursor of the previous page.",
-                        "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
+                        "minLength": 1,
+                        "maxLength": 200,
+                        "pattern": "^[A-Za-z0-9_-]+$"
                     }
                 },
                 "additionalProperties": false
             },
             "Overview": {
                 "type": "object",
-                "required": ["hosts", "nextCursor", "totals"],
+                "required": ["hosts", "nextCursor"],
                 "properties": {
                     "hosts": {
                         "type": "array",
@@ -269,40 +279,8 @@
                         }
                     },
                     "nextCursor": {
-                        "type": ["string", "null"]
-                    },
-                    "totals": {
-                        "type": "object",
-                        "description": "Counts over every known host, not only this page.",
-                        "required": [
-                            "hosts",
-                            "monitored",
-                            "healthy",
-                            "unhealthy",
-                            "unknown",
-                            "stale"
-                        ],
-                        "properties": {
-                            "hosts": {
-                                "type": "integer"
-                            },
-                            "monitored": {
-                                "type": "integer"
-                            },
-                            "healthy": {
-                                "type": "integer"
-                            },
-                            "unhealthy": {
-                                "type": "integer"
-                            },
-                            "unknown": {
-                                "type": "integer"
-                            },
-                            "stale": {
-                                "type": "integer"
-                            }
-                        },
-                        "additionalProperties": false
+                        "type": ["string", "null"],
+                        "description": "An opaque cursor for the next page, or null after the last one."
                     }
                 },
                 "additionalProperties": false

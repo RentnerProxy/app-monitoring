@@ -71,7 +71,7 @@ test.skipIf(process.platform !== 'linux' || !adminUrl)(
                 // The first pass lists the hosts of the grant into the app.
                 const overview = await until(async () => {
                     const { body } = await operation(first, 'get-overview', { limit: 10 })
-                    return body.totals.hosts === 3 ? body : undefined
+                    return body.hosts.length === 3 ? body : undefined
                 })
                 expect(overview.hosts.map((host: { hostId: string }) => host.hostId)).toEqual([
                     'host-app',
@@ -81,6 +81,24 @@ test.skipIf(process.platform !== 'linux' || !adminUrl)(
                 expect(
                     overview.hosts.every((host: { monitored: boolean }) => !host.monitored),
                 ).toBe(true)
+                // The result is the list and an opaque cursor, nothing else; the cursor pages on.
+                expect(Object.keys(overview).toSorted()).toEqual(['hosts', 'nextCursor'])
+                expect(overview.nextCursor).toBeNull()
+                const firstPage = await operation(first, 'get-overview', { limit: 2 })
+                expect(firstPage.body.hosts).toHaveLength(2)
+                expect(firstPage.body.nextCursor).toMatch(/^[A-Za-z0-9_-]{40,200}$/u)
+                expect(firstPage.body.nextCursor).not.toContain('host')
+                const secondPage = await operation(first, 'get-overview', {
+                    limit: 2,
+                    cursor: firstPage.body.nextCursor,
+                })
+                expect(
+                    secondPage.body.hosts.map((host: { hostId: string }) => host.hostId),
+                ).toEqual(['host-off'])
+                expect(secondPage.body.nextCursor).toBeNull()
+                const foreign = await operation(first, 'get-overview', { cursor: 'A'.repeat(60) })
+                expect(foreign.status).toBe(400)
+                expect(foreign.body).toMatchObject({ code: 'invalidCursor' })
                 // Nothing is probed before a host is switched on, and the provider is empty.
                 expect(first.core.probes).toEqual([])
                 expect(await samples(first)).toEqual([])

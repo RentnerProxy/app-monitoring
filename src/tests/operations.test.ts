@@ -3,6 +3,7 @@ import { expect, test } from 'bun:test'
 import openapi from '../../api/openapi.json'
 import { validateJson } from '../lib/json-schema.ts'
 import { MONITORING_DEFAULTS } from '../lib/monitoring/config.ts'
+import { createCursorCodec } from '../server/monitoring/cursor.ts'
 import type { HostDirectory } from '../server/monitoring/directory.ts'
 import { OperationError, runOperation } from '../server/monitoring/operations.ts'
 import type {
@@ -57,6 +58,8 @@ function harness(
         history?: History | null
         monitored?: MonitoredRow[]
         auditFails?: boolean
+        lastPage?: boolean
+        cursors?: ReturnType<typeof createCursorCodec>
     } = {},
 ) {
     const calls: Calls = { saved: [], history: [], overview: [], audited: [], found: [] }
@@ -86,8 +89,7 @@ function harness(
                         policy: null,
                     },
                 ],
-                nextCursor: 'host-2',
-                hostCount: 7,
+                nextCursor: options.lastPage ? null : 'host-2',
             }
         },
         readMonitored: async () => options.monitored ?? [],
@@ -117,10 +119,12 @@ function harness(
             return options.known === false ? null : { ...host, hostId }
         },
     }
+    const cursors = options.cursors ?? createCursorCodec()
     const run = (id: string, input: unknown) =>
         runOperation(id, input, {
             store,
             directory,
+            cursors,
             now: () => now,
             signal: new AbortController().signal,
             audit: async (hostId, saved) => {
@@ -128,7 +132,7 @@ function harness(
                 if (options.auditFails) throw new Error('audit unavailable')
             },
         })
-    return { run, calls }
+    return { run, calls, cursors }
 }
 
 function responseSchema(id: string) {
@@ -160,7 +164,9 @@ const invalid: [string, string, unknown][] = [
     ['get-overview', 'a limit above 100', { limit: 101 }],
     ['get-overview', 'a fractional limit', { limit: 1.5 }],
     ['get-overview', 'a limit as text', { limit: '10' }],
-    ['get-overview', 'a cursor that is no host ID', { cursor: 'HOST 1' }],
+    ['get-overview', 'a cursor with a space', { cursor: 'HOST 1' }],
+    ['get-overview', 'an empty cursor', { cursor: '' }],
+    ['get-overview', 'a cursor of 201 characters', { cursor: 'a'.repeat(201) }],
     ['get-overview', 'an unknown field', { limit: 10, filter: 'all' }],
     ['get-overview', 'an array', []],
     ['get-overview', 'null', null],
@@ -338,10 +344,6 @@ test('The operation answers with the schema of the document', async () => {
     const { run } = harness({ monitored })
     const overview = await run('get-overview', { limit: 2 })
     expectValidResponse('get-overview', overview)
-    expect(overview).toMatchObject({
-        nextCursor: 'host-2',
-        totals: { hosts: 7, monitored: 1, healthy: 1, unhealthy: 0, unknown: 0, stale: 0 },
-    })
     expect((overview as { hosts: unknown[] }).hosts).toMatchObject([
         { hostId: 'host-1', monitored: true, availability: 'healthy', domain: 'app.example.net' },
         {
@@ -365,24 +367,88 @@ test('The operation answers with the schema of the document', async () => {
     expectValidResponse('save-host-policy', saved)
 })
 
-test('The overview counts every availability, also stale ones', async () => {
-    const fresh = policyRow()
-    const stale = policyRow({ lastCheckedAt: new Date(now.getTime() - 200_000) })
-    const down = policyRow({ state: 'unhealthy', lastOutcome: 'unhealthy' })
-    const unclassified = policyRow({ lastOutcome: 'unknown' })
-    const active = { enabled: true, domains: ['app.example.net'] }
-    const { run } = harness({
-        monitored: [fresh, stale, down, unclassified].map((policy) => ({ policy, host: active })),
+test('The overview answers with the list and a cursor and nothing else', async () => {
+    const { run } = harness()
+    const overview = (await run('get-overview', { limit: 2 })) as Record<string, unknown>
+    // The platform fails closed on any other key, and a count would leak hidden hosts.
+    expect(Object.keys(overview).toSorted()).toEqual(['hosts', 'nextCursor'])
+    expect(typeof overview.nextCursor).toBe('string')
+    expect(overview.nextCursor).not.toBe('host-2')
+})
+
+test('The page cursor does not contain or reveal a host ID, and differs on every call', async () => {
+    const { run } = harness()
+    const cursors = new Set<string>()
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+        const { nextCursor } = (await run('get-overview', { limit: 2 })) as { nextCursor: string }
+        cursors.add(nextCursor)
+        expect(nextCursor).toMatch(/^[A-Za-z0-9_-]{40,200}$/u)
+        expect(nextCursor).not.toContain('host')
+        expect(Buffer.from(nextCursor, 'base64url').toString('latin1')).not.toContain('host-2')
+    }
+    expect(cursors.size).toBe(5)
+})
+
+test('The cursor of one page opens the next, across several pages', async () => {
+    const { run, calls } = harness()
+    const first = (await run('get-overview', { limit: 2 })) as { nextCursor: string }
+    await run('get-overview', { limit: 2, cursor: first.nextCursor })
+    const second = (await run('get-overview', { limit: 3, cursor: first.nextCursor })) as {
+        nextCursor: string
+    }
+    await run('get-overview', { cursor: second.nextCursor })
+    // The store sees the host ID the cursor stands for.
+    expect(calls.overview).toEqual([
+        [2, undefined],
+        [2, 'host-2'],
+        [3, 'host-2'],
+        [50, 'host-2'],
+    ])
+})
+
+test('A tampered, foreign, truncated or invented cursor is refused with a clear code', async () => {
+    const { run, calls } = harness()
+    const { nextCursor } = (await run('get-overview', { limit: 2 })) as { nextCursor: string }
+    const flipped = nextCursor.slice(0, -2) + (nextCursor.endsWith('AA') ? 'BB' : 'AA')
+    const middle = Math.floor(nextCursor.length / 2)
+    const altered =
+        nextCursor.slice(0, middle) +
+        (nextCursor[middle] === 'A' ? 'B' : 'A') +
+        nextCursor.slice(middle + 1)
+    const foreign = (await harness().run('get-overview', { limit: 2 })) as { nextCursor: string }
+    const plainId = 'host-2'
+    for (const cursor of [
+        flipped,
+        altered,
+        nextCursor.slice(0, -4),
+        foreign.nextCursor,
+        plainId,
+        Buffer.from(plainId).toString('base64url'),
+        'A'.repeat(60),
+        '_'.repeat(5),
+    ]) {
+        const error = await rejection(run('get-overview', { cursor }))
+        expect(error).toMatchObject({ status: 400, code: 'invalidCursor' })
+    }
+    // Only the first call reached the store.
+    expect(calls.overview).toHaveLength(1)
+})
+
+test('A cursor from another process is refused, as after a restart', async () => {
+    const before = harness()
+    const { nextCursor } = (await before.run('get-overview', { limit: 2 })) as {
+        nextCursor: string
+    }
+    const after = harness()
+    expect(await rejection(after.run('get-overview', { cursor: nextCursor }))).toMatchObject({
+        status: 400,
+        code: 'invalidCursor',
     })
-    const overview = (await run('get-overview', {})) as { totals: unknown }
-    expect(overview.totals).toEqual({
-        hosts: 7,
-        monitored: 4,
-        healthy: 1,
-        unhealthy: 1,
-        unknown: 1,
-        stale: 1,
-    })
+})
+
+test('The last page has no cursor', async () => {
+    const { run } = harness({ lastPage: true })
+    expect(await run('get-overview', {})).toMatchObject({ nextCursor: null })
 })
 
 test('A host without a policy has none, and the defaults are offered', async () => {
