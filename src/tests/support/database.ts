@@ -7,11 +7,19 @@ import { dropDevDatabase, provisionDevDatabase } from '../../../scripts/dev/data
 /** A disposable PostgreSQL superuser URL, for example from the CI service container. */
 export const adminUrl = process.env.APP_TEST_DATABASE_URL
 
-/** The same admin URL with its identity repeated as query parameters, which Bun reads first. */
+/**
+ * The admin URL with its identity repeated as query parameters, which Bun reads first. Identity
+ * parameters the URL already carries stay; the user and database of the URL fill in only the
+ * missing ones.
+ */
 export function queryAdminUrl(url: string) {
     const admin = new URL(url)
-    admin.searchParams.set('user', decodeURIComponent(admin.username) || 'postgres')
-    admin.searchParams.set('dbname', admin.pathname.slice(1) || 'postgres')
+    if (!admin.searchParams.has('user')) {
+        admin.searchParams.set('user', decodeURIComponent(admin.username) || 'postgres')
+    }
+    if (!admin.searchParams.has('dbname')) {
+        admin.searchParams.set('dbname', admin.pathname.slice(1) || 'postgres')
+    }
     return admin.href
 }
 
