@@ -122,7 +122,9 @@ export function startDevCore({
     state = createDevPlatformState(),
 }: DevCoreOptions) {
     const authorization = Buffer.from('Bearer ' + credential)
-    const { receipts } = state
+    // Receipts of durable operations live as long as the operations: both are process-local.
+    // The incident receipts are part of the platform state and survive a restart of the app.
+    const receipts = new Map<string, { fingerprint: string; reply: () => Response }>()
     const operations = new Map<string, DurableChange>()
     const hosts = new Map<string, { id: string; revision: string; hostname: string }>()
     const listed = new Map<string, DevHost>(seeded.map((host) => [host.id, host]))
@@ -365,7 +367,7 @@ export function startDevCore({
                 const change = parseProtocolDocument('AppIncidentChange', body)
                 const id = name + ':' + route.idempotencyKey
                 const fingerprint = JSON.stringify([parameter, change])
-                const receipt = receipts.get(id)
+                const receipt = state.receipts.get(id)
                 if (receipt) {
                     return receipt.fingerprint === fingerprint
                         ? receipt.reply()
@@ -379,7 +381,9 @@ export function startDevCore({
                 )
                 if (!result.ok) return problem(result.status, result.code, result.title)
                 // Nothing is recorded while notifications are paused, so a repeat applies later.
-                if (!state.notificationsPaused) receipts.set(id, { fingerprint, reply: noContent })
+                if (!state.notificationsPaused) {
+                    state.receipts.set(id, { fingerprint, reply: noContent })
+                }
                 if (dropNextResponse) {
                     dropNextResponse = false
                     return problem(503, 'platformUnavailable', 'Service Unavailable')
@@ -511,8 +515,10 @@ export function startDevCore({
         ) {
             state.faults.push({ operation, status, code, skip, remaining: times })
         },
+        /** Notifications are paused after a restore: the platform keeps no open incident. */
         setNotificationsPaused(paused: boolean) {
             state.notificationsPaused = paused
+            if (paused) state.incidents.clear()
         },
         /** Replace how probes are answered. */
         setProbe(next: DevProbeScript | undefined) {

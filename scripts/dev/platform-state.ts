@@ -77,13 +77,21 @@ export interface DevPlatformState {
     calls: Map<string, number>
 }
 
+/**
+ * Copy the parts completely, rows included: the digest binds the content the platform captured, so
+ * a later change of the caller's rows must not change what a part reads.
+ */
+function snapshot(parts: readonly unknown[]): unknown[] {
+    return structuredClone([...parts])
+}
+
 export function createDevPlatformState({
     offered = true,
     rows,
     rowsPerPart,
     parts,
 }: DevHandoffOptions = {}): DevPlatformState {
-    const exported = [...(parts ?? buildMonitoringExport(rows, rowsPerPart))]
+    const exported = snapshot(parts ?? buildMonitoringExport(rows, rowsPerPart))
     return {
         handoff: {
             offered,
@@ -288,7 +296,7 @@ export function replaceHandoffExport(
     state: DevPlatformState,
     { rows, rowsPerPart, parts }: DevHandoffOptions,
 ) {
-    const exported = [...(parts ?? buildMonitoringExport(rows, rowsPerPart))]
+    const exported = snapshot(parts ?? buildMonitoringExport(rows, rowsPerPart))
     state.handoff.parts = exported
     state.handoff.digest = exportDigest('monitoring', exported)
 }

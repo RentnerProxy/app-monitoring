@@ -69,6 +69,10 @@ export const exportColumns = columns
  * export, so that a test can exercise several parts of one kind.
  */
 export function buildMonitoringExport(rows: ExportRows = {}, rowsPerPart = 100): unknown[] {
+    // Zero or a fraction never advances the loop below: refuse it before it fills the memory.
+    if (!Number.isSafeInteger(rowsPerPart) || rowsPerPart < 1) {
+        throw new RangeError('rowsPerPart must be a positive safe integer')
+    }
     const kinds = Object.keys(columns) as ExportKind[]
     const parts: unknown[] = [
         {

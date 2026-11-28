@@ -74,19 +74,22 @@ test.skipIf(process.platform !== 'linux' || !adminUrl)(
             }[]
 
         try {
-            // The platform fails the commit twice: the app has imported and holds back.
-            state.faults.push({
+            // The platform rejects every commit until the test releases it: the app has
+            // imported and holds back for as long as the assertions need, however slow they are.
+            const rejectCommits = {
                 operation: 'commitLegacyHandoff',
                 status: 500,
                 code: 'platformUnavailable',
                 skip: 0,
-                remaining: 2,
-            })
+                remaining: Number.MAX_SAFE_INTEGER,
+            }
+            state.faults.push(rejectCommits)
             const first = await startDevRuntime(options)
             try {
                 await until(() => (state.calls.get('commitLegacyHandoff') ?? 0) >= 1 || undefined)
                 await Bun.sleep(300)
                 expect(state.handoff.owner).toBe('exported')
+                expect(state.handoff.commits).toBe(0)
                 expect(first.core.probes).toEqual([])
                 const frozen = await operation(first, 'save-host-policy', {
                     hostId: 'host-slow',
@@ -95,6 +98,8 @@ test.skipIf(process.platform !== 'linux' || !adminUrl)(
                 })
                 expect(frozen.status).toBe(409)
                 expect(frozen.body).toMatchObject({ code: 'engineFrozen' })
+                expect(first.core.probes).toEqual([])
+                rejectCommits.remaining = 0
 
                 // Once the platform commits, the engine runs and the outage is continued.
                 await until(() => (events().length > 0 ? true : undefined))
