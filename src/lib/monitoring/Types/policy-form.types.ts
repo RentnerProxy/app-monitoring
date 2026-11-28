@@ -45,5 +45,6 @@ export type DraftEvent =
     | { readonly type: 'edit'; readonly field: 'enabled'; readonly value: boolean }
     | { readonly type: 'edit'; readonly field: NumericSetting; readonly value: string }
     | { readonly type: 'discard'; readonly view: HostPolicyView }
-    | { readonly type: 'saved'; readonly view: HostPolicyView }
+    /** A save finished; it resets only the draft it was started from. */
+    | { readonly type: 'saved'; readonly owner: string | null; readonly view: HostPolicyView }
     | { readonly type: 'clear' }

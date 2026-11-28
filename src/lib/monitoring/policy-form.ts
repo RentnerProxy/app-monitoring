@@ -151,8 +151,10 @@ export function reduceDraft(draft: PolicyDraft, event: DraftEvent): PolicyDraft 
             if (!draft.ready) return draft
             return { ...draft, values: { ...draft.values, [event.field]: event.value } }
         case 'discard':
-        case 'saved':
             return startDraft(draft.owner, event.view)
+        case 'saved':
+            // A save of another session or host must not replace the draft that is open now.
+            return event.owner === draft.owner ? startDraft(draft.owner, event.view) : draft
         case 'clear':
             return draft.owner === null ? draft : emptyDraft()
         default: {

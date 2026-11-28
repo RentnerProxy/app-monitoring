@@ -37,13 +37,36 @@ interface FixtureOutage {
     closedAt: number | null
 }
 
+/** The latest check of a policy, kept apart from its history like the app's policy row. */
+interface FixtureCheckState {
+    lastCheckedAt: number | null
+    lastOutcome: MonitoringState | null
+    lastCode: OutcomeCode | null
+    lastDurationMs: number | null
+    lastHttpStatus: number | null
+    nextCheckAt: number | null
+}
+
 interface FixturePolicy {
     id: string
     version: string
     settings: MonitoringSettings
     state: MonitoringState
+    current: FixtureCheckState
     samples: FixtureSample[]
     outages: FixtureOutage[]
+}
+
+/** A policy with no check yet, due now: what a new or changed policy starts with. */
+function uncheckedState(now: number): FixtureCheckState {
+    return {
+        lastCheckedAt: null,
+        lastOutcome: null,
+        lastCode: null,
+        lastDurationMs: null,
+        lastHttpStatus: null,
+        nextCheckAt: now,
+    }
 }
 
 /** A failed operation, answered like the app answers it: a status and a problem code. */
@@ -155,8 +178,37 @@ function policy(
     settings: MonitoringSettings,
     state: MonitoringState,
     history: ReturnType<typeof appHistory>,
-) {
-    return { id: randomUUID(), version: randomUUID(), settings, state, ...history }
+): FixturePolicy {
+    const [last] = history.samples
+    const current: FixtureCheckState = last
+        ? {
+              lastCheckedAt: last.checkedAt,
+              lastOutcome: last.status,
+              lastCode: last.code,
+              lastDurationMs: last.durationMs,
+              lastHttpStatus: last.httpStatus,
+              nextCheckAt: last.checkedAt + settings.intervalSeconds * 1_000,
+          }
+        : uncheckedState(Date.now())
+    return { id: randomUUID(), version: randomUUID(), settings, state, current, ...history }
+}
+
+/**
+ * Change the settings of a stored policy like `savePolicy` of the app: the open outage closes as
+ * `policy_changed`, or `monitoring_disabled` when the policy is off, and the state starts over
+ * with no check and the next one due now. The history stays.
+ */
+function changePolicy(entry: FixturePolicy, settings: MonitoringSettings, now: number) {
+    for (const outage of entry.outages) {
+        if (outage.closedReason !== null) continue
+        outage.closedReason = settings.enabled ? 'policy_changed' : 'monitoring_disabled'
+        outage.closedAt = now
+        outage.recoveryStartedAt = null
+    }
+    entry.settings = settings
+    entry.version = randomUUID()
+    entry.state = 'unknown'
+    entry.current = uncheckedState(now)
 }
 
 function requestSchema(operationId: string) {
@@ -226,7 +278,7 @@ export function createFixtureOperations(hosts: readonly FixtureHost[] = fixtureH
     }
 
     function policyView(entry: FixturePolicy, owner: FixtureHost) {
-        const last = entry.samples[0]
+        const { current } = entry
         const now = new Date()
         const checked =
             entry.settings.enabled && owner.enabled && owner.domains.includes(entry.settings.domain)
@@ -241,22 +293,20 @@ export function createFixtureOperations(hosts: readonly FixtureHost[] = fixtureH
                     intervalSeconds: entry.settings.intervalSeconds,
                     timeoutMs: entry.settings.timeoutMs,
                     state: entry.state,
-                    lastCheckedAt: last ? new Date(last.checkedAt) : null,
-                    lastOutcome: last?.status ?? null,
+                    lastCheckedAt:
+                        current.lastCheckedAt === null ? null : new Date(current.lastCheckedAt),
+                    lastOutcome: current.lastOutcome,
                     host: { enabled: owner.enabled, domains: owner.domains },
                     domain: entry.settings.domain,
                 },
                 now,
             ),
-            lastCheckedAt: iso(last?.checkedAt ?? null),
-            lastOutcome: last?.status ?? null,
-            lastCode: last?.code ?? null,
-            lastDurationMs: last?.durationMs ?? null,
-            lastHttpStatus: last?.httpStatus ?? null,
-            nextCheckAt:
-                checked && last
-                    ? iso(last.checkedAt + entry.settings.intervalSeconds * 1_000)
-                    : null,
+            lastCheckedAt: iso(current.lastCheckedAt),
+            lastOutcome: current.lastOutcome,
+            lastCode: current.lastCode,
+            lastDurationMs: current.lastDurationMs,
+            lastHttpStatus: current.lastHttpStatus,
+            nextCheckAt: checked ? iso(current.nextCheckAt) : null,
         }
     }
 
@@ -320,14 +370,19 @@ export function createFixtureOperations(hosts: readonly FixtureHost[] = fixtureH
             if ((existing?.version ?? null) !== input.expectedVersion) {
                 throw new FixtureError(409, 'conflict', 'The policy changed since it was read')
             }
-            policies.set(owner.id, {
-                id: existing?.id ?? randomUUID(),
-                version: randomUUID(),
-                settings,
-                state: existing?.state ?? 'unknown',
-                samples: existing?.samples ?? [],
-                outages: existing?.outages ?? [],
-            })
+            if (existing) {
+                changePolicy(existing, settings, Date.now())
+            } else {
+                policies.set(owner.id, {
+                    id: randomUUID(),
+                    version: randomUUID(),
+                    settings,
+                    state: 'unknown',
+                    current: uncheckedState(Date.now()),
+                    samples: [],
+                    outages: [],
+                })
+            }
             return hostPolicy(owner)
         },
         'get-host-history'(input) {
@@ -398,11 +453,14 @@ export function createFixtureOperations(hosts: readonly FixtureHost[] = fixtureH
         touchPolicy(hostId: string) {
             const entry = policies.get(hostId)
             if (!entry) return false
-            entry.version = randomUUID()
-            entry.settings = {
-                ...entry.settings,
-                intervalSeconds: entry.settings.intervalSeconds === 90 ? 120 : 90,
-            }
+            changePolicy(
+                entry,
+                {
+                    ...entry.settings,
+                    intervalSeconds: entry.settings.intervalSeconds === 90 ? 120 : 90,
+                },
+                Date.now(),
+            )
             return true
         },
     }

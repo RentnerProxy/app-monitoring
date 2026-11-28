@@ -24,6 +24,19 @@ export function isAccessDenied(error: unknown) {
 }
 
 /**
+ * The session whose reads the platform denied. One denied read latches the whole host view of
+ * that session; a new session starts unlatched, and before a denial nothing is latched.
+ */
+export function deniedSession(
+    latched: string | undefined,
+    session: string | undefined,
+    errors: readonly unknown[],
+): string | undefined {
+    if (session !== undefined && latched !== session && errors.some(isAccessDenied)) return session
+    return latched
+}
+
+/**
  * The toast for a failed read or save. The platform answers with its own problem codes, so the
  * status decides: 403 is a missing permission, 404 an unknown host, 429 too many requests, and
  * everything else an unavailable app.

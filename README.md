@@ -51,7 +51,7 @@ bun run test
 bun run build
 ```
 
-`bun run dev` starts the real backend behind a local Platform stub that lists three sample hosts and answers probes, and hosts the UI in an isolated iframe. `bun run dev --fixtures` serves the UI operations from sample data instead, without the Linux runtime or a database. The stub page switches the slot, host ID, permissions (read and write, read only, none) and language, and its _Change policy elsewhere_ button provokes a save conflict. Set `APP_DEV_DATABASE_URL` to the superuser URL of a disposable PostgreSQL 18 to give the app its database; without one the app is ready but answers its operations with 503. `bun run test` runs the database and runtime tests when `APP_TEST_DATABASE_URL` points to such a server.
+`bun run dev` starts the real backend behind a local Platform stub that lists three sample hosts and answers probes, and hosts the UI in an isolated iframe. `bun run dev --fixtures` serves the UI operations from sample data instead, without the Linux runtime or a database. The stub page switches the slot, host ID, permissions (read and write, read only, none) and language. Only in fixture mode does it also offer a _Change policy elsewhere_ button, which provokes a save conflict. Set `APP_DEV_DATABASE_URL` to the superuser URL of a disposable PostgreSQL 18 to give the app its database; without one the app is ready but answers its operations with 503. `bun run test` runs the database and runtime tests when `APP_TEST_DATABASE_URL` points to such a server.
 
 `bun run build` writes a `.tar.zst` development archive under `dist/`.
 

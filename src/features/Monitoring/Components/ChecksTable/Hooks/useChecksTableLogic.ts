@@ -9,6 +9,7 @@ import {
     httpStatusOptions,
     isCheckColumnId,
     missingHttpStatus,
+    pageRange,
     readDateRange,
     type CheckColumnId,
     type CheckDateRange,
@@ -95,7 +96,7 @@ export function useChecksTableLogic(samples: ChecksTableProps['samples']): Check
     const range = readDateRange(filterValue('checkedAt'))
     const filtered = table.getFilteredRowModel().rows.length
     const rows = table.getRowModel().rows.map((row) => row.original)
-    const rangeStart = filtered === 0 ? 0 : pagination.pageIndex * pagination.pageSize + 1
+    const shown = pageRange(pagination.pageIndex, pagination.pageSize, rows.length, filtered)
 
     return {
         state: {
@@ -148,8 +149,8 @@ export function useChecksTableLogic(samples: ChecksTableProps['samples']): Check
                 pageSize: pagination.pageSize,
                 pageSizes: MONITORING_UI.tablePageSizes,
                 range: t('table.pagination.range', {
-                    from: rangeStart,
-                    to: Math.min(rangeStart + rows.length - 1, filtered),
+                    from: shown.from,
+                    to: shown.to,
                     count: filtered,
                     item: t('hostMonitoring.table.itemLabel'),
                 }),

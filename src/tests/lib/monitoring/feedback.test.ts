@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test'
 
 import { AppProblem, readProblem, unavailableProblem } from '../../../lib/bridge/problem.ts'
 import {
+    deniedSession,
     isAccessDenied,
     problemFeedback,
     SaveRejectedError,
@@ -71,4 +72,16 @@ test('Every failure maps to a toast with a title and a content', () => {
         })
         expect(problemFeedback(error, 'load').content).toBe('hostMonitoring.loadError')
     }
+})
+
+test('One denied read latches its session only, and nothing latches before a denial', () => {
+    const denied = problem(403, 'scopeDenied')
+    expect(deniedSession(undefined, 's1', [null, new Error('offline')])).toBeUndefined()
+    // A denied history read latches the policy too: one latch for the session.
+    expect(deniedSession(undefined, 's1', [null, denied])).toBe('s1')
+    expect(deniedSession('s1', 's1', [null, null])).toBe('s1')
+    // A new session reads again until it is denied itself.
+    expect(deniedSession('s1', 's2', [null, null])).toBe('s1')
+    expect(deniedSession('s1', 's2', [denied])).toBe('s2')
+    expect(deniedSession(undefined, undefined, [denied])).toBeUndefined()
 })

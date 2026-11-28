@@ -138,3 +138,58 @@ test('A fixture save uses optimistic concurrency, and another user can change th
     )
     expect(operations.touchPolicy('host-off')).toBe(false)
 })
+
+test('A changed fixture save starts the check state over, an unchanged one changes nothing', () => {
+    const operations = createFixtureOperations()
+    const before = call(operations, 'get-host-policy', { hostId: 'host-app' }).policy
+    const unchanged = call(operations, 'save-host-policy', {
+        hostId: 'host-app',
+        expectedVersion: null,
+        settings: before.settings,
+    }).policy
+    expect(unchanged).toEqual(before)
+
+    const changed = call(operations, 'save-host-policy', {
+        hostId: 'host-app',
+        expectedVersion: before.version,
+        settings: { ...before.settings, domain: 'www.example.net' },
+    }).policy
+    // Like the app: unknown, never checked on the new domain, and due now.
+    expect(changed).toMatchObject({
+        state: 'unknown',
+        availability: 'not_checked',
+        lastCheckedAt: null,
+        lastOutcome: null,
+        lastCode: null,
+        lastDurationMs: null,
+        lastHttpStatus: null,
+    })
+    expect(Date.parse(changed.nextCheckAt)).toBeLessThanOrEqual(Date.now())
+    // The history of the old settings stays.
+    const history = call(operations, 'get-host-history', { hostId: 'host-app', limit: 100 })
+    expect(history.samples).toHaveLength(100)
+})
+
+test('A changed fixture save closes the open outage like the app', () => {
+    const disabling = createFixtureOperations()
+    const down = call(disabling, 'get-host-policy', { hostId: 'host-down' }).policy
+    const open = call(disabling, 'get-host-history', { hostId: 'host-down' }).outages[0]
+    expect(open.closedReason).toBeNull()
+    call(disabling, 'save-host-policy', {
+        hostId: 'host-down',
+        expectedVersion: down.version,
+        settings: { ...down.settings, enabled: false },
+    })
+    const closed = call(disabling, 'get-host-history', { hostId: 'host-down' }).outages[0]
+    expect(closed).toMatchObject({ id: open.id, closedReason: 'monitoring_disabled' })
+    expect(closed.closedAt).not.toBeNull()
+    expect(closed.recoveryStartedAt).toBeNull()
+
+    // Another user changing an enabled policy closes it as changed.
+    const changing = createFixtureOperations()
+    expect(changing.touchPolicy('host-down')).toBe(true)
+    expect(call(changing, 'get-host-history', { hostId: 'host-down' }).outages[0]).toMatchObject({
+        closedReason: 'policy_changed',
+    })
+    expect(call(changing, 'get-host-policy', { hostId: 'host-down' }).policy.state).toBe('unknown')
+})

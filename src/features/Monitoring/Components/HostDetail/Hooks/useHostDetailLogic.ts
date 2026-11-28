@@ -5,6 +5,7 @@ import { useEffect, useEffectEvent, useId, useMemo, useRef, useState } from 'rea
 import { MONITORING_UI } from '@/config/monitoring-ui.config.ts'
 import { hasProblemStatus } from '@/lib/bridge/problem.ts'
 import {
+    deniedSession,
     isAccessDenied,
     problemFeedback,
     SaveRejectedError,
@@ -65,31 +66,29 @@ export function useHostDetailLogic({
     const overviewTab = useRef<HTMLButtonElement>(null)
     const settingsTab = useRef<HTMLButtonElement>(null)
     const policyKey = useMemo(() => ['policy', session, hostId] as const, [session, hostId])
+    // The session in which the platform denied a read of the policy or the history. It stops both
+    // queries, their polling and their focus refetch; a new session reads again.
+    const [deniedIn, setDeniedIn] = useState<string>()
+    const latched = deniedIn !== undefined && deniedIn === session
+    const reading = ready && session !== undefined && !latched
 
     const policyQuery = useQuery({
         queryKey: policyKey,
         queryFn: async () => readHostPolicy(await call('get-host-policy', { hostId })),
-        enabled: ready && session !== undefined,
-        // A denied read stops polling until a new session starts the query again.
-        refetchInterval: (current) =>
-            isAccessDenied(current.state.error) ? false : MONITORING_UI.pollIntervalMs,
-        refetchOnWindowFocus: (current) => !isAccessDenied(current.state.error),
+        enabled: reading,
+        refetchInterval: latched ? false : MONITORING_UI.pollIntervalMs,
+        refetchOnWindowFocus: !latched,
         retry: (count, error) =>
             !isAccessDenied(error) && !hasProblemStatus(error, 404) && count < 3,
     })
-    const policyDenied = isAccessDenied(policyQuery.error)
-    const history = useHostHistory({
-        hostId,
-        enabled: ready && session !== undefined && !policyDenied,
-    })
-    // A denied read latches until a new session: the queries stop, so the error stays.
-    const denied = policyDenied || isAccessDenied(history.query.error)
+    const history = useHostHistory({ hostId, enabled: reading, latched })
+    // Latch while rendering, so the denial and the stopped queries arrive in the same commit.
+    const nextDenied = deniedSession(deniedIn, session, [policyQuery.error, history.query.error])
+    if (nextDenied !== deniedIn) setDeniedIn(nextDenied)
+    const denied = nextDenied !== undefined && nextDenied === session
     const view = denied ? undefined : policyQuery.data
-    const { draft, dirty, errors, valid, dispatch } = usePolicyDraft({
-        owner: `${session}:${hostId}`,
-        view,
-        denied,
-    })
+    const owner = `${session}:${hostId}`
+    const { draft, dirty, errors, valid, dispatch } = usePolicyDraft({ owner, view, denied })
 
     const announce = (feedback: Feedback) => {
         const show = feedback.severity === 'warning' ? toast.warning : toast.error
@@ -97,7 +96,12 @@ export function useHostDetailLogic({
     }
 
     const save = useMutation({
-        mutationFn: async (input: {
+        mutationFn: async ({
+            owner: _owner,
+            ...input
+        }: {
+            /** The draft the save started from. */
+            owner: string | null
             expectedVersion: string | null
             settings: MonitoringSettings
         }) => {
@@ -115,8 +119,9 @@ export function useHostDetailLogic({
                 )
             }
         },
-        onSuccess: async (saved) => {
-            dispatch({ type: 'saved', view: saved })
+        onSuccess: async (saved, { owner: origin }) => {
+            // Resets only the draft the save started from, never one of a newer session.
+            dispatch({ type: 'saved', owner: origin, view: saved })
             queryClient.setQueryData(policyKey, saved)
             toast.success(t('hostMonitoring.saved'), { title: t('toast.titles.success') })
             await Promise.all([
@@ -244,6 +249,7 @@ export function useHostDetailLogic({
                 if (!canWrite || !draft.ready || !dirty || !valid || draft.conflict || pending)
                     return
                 save.mutate({
+                    owner: draft.owner,
                     expectedVersion: draft.baseVersion,
                     settings: draftSettings(draft.values),
                 })

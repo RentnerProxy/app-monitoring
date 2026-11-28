@@ -294,17 +294,22 @@ requiredElement('#replace-frame').addEventListener('click', replaceFrame)
 // Another slot or host is another document, as in the platform.
 slot.addEventListener('change', replaceFrame)
 hostId.addEventListener('change', replaceFrame)
-touchPolicy?.addEventListener('click', () => {
-    void fetch('/dev/v1/touch-policy', {
+/** Mark whether the stub changed the policy: only an answer that says so counts. */
+async function touchCurrentPolicy() {
+    const response = await fetch('/dev/v1/touch-policy', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ hostId: hostId.value }),
     })
-        .then((response) => {
-            touchPolicy.dataset.changed = String(response.ok)
-        })
-        .catch(() => {
-            touchPolicy.dataset.changed = 'false'
+    const body: unknown = response.ok ? await response.json() : undefined
+    return isRecord(body) && body.changed === true
+}
+touchPolicy?.addEventListener('click', () => {
+    delete touchPolicy.dataset.changed
+    void touchCurrentPolicy()
+        .catch(() => false)
+        .then((changed) => {
+            touchPolicy.dataset.changed = String(changed)
         })
 })
 requiredElement('#retry-frame').addEventListener('click', replaceFrame)

@@ -37,7 +37,7 @@ try {
 
         await navigationOpensHost(frame)
         await tabsFollowTheKeyboard(frame)
-        await overviewShowsHistory(frame)
+        await overviewShowsHistory(page, frame)
         await filtersAndOlderChecks(frame)
         await saveWithConflict(page, frame)
         await timeoutAboveTheProbeDeadline(frame)
@@ -98,7 +98,7 @@ async function tabsFollowTheKeyboard(frame: FrameLocator) {
     await expect(settings).toHaveAttribute('tabindex', '-1')
 }
 
-async function overviewShowsHistory(frame: FrameLocator) {
+async function overviewShowsHistory(page: Page, frame: FrameLocator) {
     await expect(frame.locator('svg[aria-roledescription="chart"]')).toHaveAttribute(
         'aria-label',
         'Response duration',
@@ -106,8 +106,21 @@ async function overviewShowsHistory(frame: FrameLocator) {
     const strip = frame.getByRole('list', { name: 'Recent checks' })
     await expect(strip.getByRole('listitem')).toHaveCount(40)
     const newest = strip.getByRole('button').last()
+    const tooltip = frame.getByRole('tooltip').filter({ visible: true })
     await newest.hover()
-    await expect(frame.getByRole('tooltip').filter({ visible: true })).toContainText('ms')
+    await expect(tooltip).toContainText('ms')
+    // The pointer can move onto the tooltip, and Escape hides it without moving pointer or focus.
+    await tooltip.hover()
+    await expect(tooltip).toHaveCount(1)
+    await page.keyboard.press('Escape')
+    await expect(tooltip).toHaveCount(0)
+    await frame.getByRole('heading', { name: 'Incidents' }).hover()
+    const previous = strip.getByRole('button').nth(-2)
+    await previous.focus()
+    await expect(tooltip).toHaveCount(1)
+    await previous.press('Escape')
+    await expect(tooltip).toHaveCount(0)
+    await expect(previous).toBeFocused()
     const incidents = frame.getByRole('region', { name: 'Incidents' })
     await expect(incidents).toContainText('Upstream timed out')
     await expect(incidents).toContainText('Recovered')

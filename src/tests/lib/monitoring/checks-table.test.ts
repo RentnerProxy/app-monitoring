@@ -8,6 +8,7 @@ import {
     checksTableColumns,
     checksTableFeatures,
     httpStatusOptions,
+    pageRange,
     readDateRange,
 } from '../../../lib/monitoring/checks-table.ts'
 import type { SampleView } from '../../../lib/monitoring/Types/views.types.ts'
@@ -134,4 +135,11 @@ test('Sorting by duration keeps measured zeroes and puts missing durations last'
     const descending = table.getRowModel().rows.map((row) => row.original.durationMs)
     expect(descending[0]).toBe(240)
     expect(descending.slice(-8)).toEqual(Array.from({ length: 8 }, () => null))
+})
+
+test('The pagination text names the shown rows, and 0–0 when nothing matches', () => {
+    expect(pageRange(0, 10, 10, 25)).toEqual({ from: 1, to: 10 })
+    expect(pageRange(2, 10, 5, 25)).toEqual({ from: 21, to: 25 })
+    expect(pageRange(0, 10, 0, 0)).toEqual({ from: 0, to: 0 })
+    expect(pageRange(3, 10, 0, 0)).toEqual({ from: 0, to: 0 })
 })

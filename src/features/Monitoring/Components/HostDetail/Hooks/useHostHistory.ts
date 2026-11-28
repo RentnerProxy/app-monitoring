@@ -18,7 +18,16 @@ const { historyPageLimit, historyLoadedLimit, pollIntervalMs } = MONITORING_UI
  * on the server. Every page of one window keeps the `since` of its first page, so loading older
  * checks continues the same window; a refresh starts the window again from now.
  */
-export function useHostHistory({ hostId, enabled }: { hostId: string; enabled: boolean }) {
+export function useHostHistory({
+    hostId,
+    enabled,
+    latched,
+}: {
+    hostId: string
+    enabled: boolean
+    /** A read of this session was denied: no polling and no focus refetch. */
+    latched: boolean
+}) {
     const { session, call } = useMonitoringContext()
     const [status, setStatus] = useState<HistoryStatus>('all')
     const [period, setPeriod] = useState<HistoryPeriod>('recent')
@@ -43,9 +52,8 @@ export function useHostHistory({ hostId, enabled }: { hostId: string; enabled: b
                 ? { before: page.nextCursor, since: page.since }
                 : undefined,
         enabled,
-        refetchInterval: (current) =>
-            isAccessDenied(current.state.error) ? false : pollIntervalMs,
-        refetchOnWindowFocus: (current) => !isAccessDenied(current.state.error),
+        refetchInterval: latched ? false : pollIntervalMs,
+        refetchOnWindowFocus: !latched,
         retry: (count, error) =>
             !isAccessDenied(error) && !hasProblemStatus(error, 404) && count < 3,
     })

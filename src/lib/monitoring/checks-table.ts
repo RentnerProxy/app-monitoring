@@ -150,6 +150,16 @@ export function checksSearch(
     }
 }
 
+/**
+ * The rows a page shows as the 1-based `from` and `to` of the pagination text; an empty result
+ * is `0–0`.
+ */
+export function pageRange(pageIndex: number, pageSize: number, pageRows: number, total: number) {
+    if (total === 0 || pageRows === 0) return { from: 0, to: 0 }
+    const from = pageIndex * pageSize + 1
+    return { from, to: Math.min(from + pageRows - 1, total) }
+}
+
 /** The HTTP status filter options in ascending order, the checks without a response first. */
 export function httpStatusOptions(samples: readonly SampleView[]) {
     return [...new Set(samples.map((sample) => sample.httpStatus))].toSorted(

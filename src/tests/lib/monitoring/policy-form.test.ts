@@ -168,6 +168,7 @@ test('A policy that changed under a dirty draft is a conflict until the draft is
 test('A saved policy resets the draft to the saved values and version', () => {
     const saved = reduceDraft(edit(synced('v1'), '90'), {
         type: 'saved',
+        owner,
         view: view('v2', { intervalSeconds: 90 }),
     })
     expect(saved).toMatchObject({ baseVersion: 'v2', conflict: false })
@@ -176,6 +177,18 @@ test('A saved policy resets the draft to the saved values and version', () => {
     expect(
         reduceDraft(saved, { type: 'sync', owner, view: view('v2', { intervalSeconds: 90 }) }),
     ).toBe(saved)
+})
+
+test('A save that finishes after the session changed leaves the newer draft alone', () => {
+    // The draft now belongs to a new session, and the user edited it there.
+    const newer = edit(
+        reduceDraft(synced('v1'), { type: 'sync', owner: 'next:host-app', view: view('v2') }),
+        '120',
+    )
+    const late = reduceDraft(newer, { type: 'saved', owner, view: view('v3', { timeoutMs: 5_000 }) })
+    expect(late).toBe(newer)
+    expect(late.values.intervalSeconds).toBe('120')
+    expect(late.baseVersion).toBe('v2')
 })
 
 test('Another host or session starts a new draft, a denied read erases it', () => {
