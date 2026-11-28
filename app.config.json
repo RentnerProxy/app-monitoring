@@ -25,13 +25,13 @@
         "readVersions": [1],
         "writeVersions": [1],
         "migrations": [
-            { "fromVersion": 0, "toVersion": 1, "path": "migrations/0001-app-state.sql" }
+            { "fromVersion": 0, "toVersion": 1, "path": "migrations/0001-monitoring.sql" }
         ]
     },
     "resources": {
         "startupTimeoutMs": 10000,
         "drainTimeoutMs": 2000,
-        "memoryMiB": 128,
+        "memoryMiB": 192,
         "processLimit": 64
     }
 }
