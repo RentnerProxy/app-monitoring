@@ -24,7 +24,9 @@ export default function ChecksTableFilters({ state, handler }: ChecksTablePartPr
                             type="date"
                             value={state.filters.from}
                             max={state.filters.to || undefined}
-                            onChange={(event) => handler.handleDateRange('from', event.target.value)}
+                            onChange={(event) =>
+                                handler.handleDateRange('from', event.target.value)
+                            }
                             className={fieldClassName}
                         />
                     </label>

@@ -28,9 +28,7 @@ function filterText(value: unknown) {
  * The loaded checks as a table: newest first, a debounced search over what a row shows, column
  * filters, and pages of 10. Polling and older pages keep the page, sort and filters.
  */
-export function useChecksTableLogic(
-    samples: ChecksTableProps['samples'],
-): ChecksTableLogicResult {
+export function useChecksTableLogic(samples: ChecksTableProps['samples']): ChecksTableLogicResult {
     const { t, locale, formatDateTime } = useMonitoringContext()
     const id = useId()
     const [showFilters, setShowFilters] = useState(false)
@@ -178,7 +176,9 @@ export function useChecksTableLogic(
             },
             handleDateRange: (part, value) => {
                 const next: CheckDateRange = { ...range, [part]: value || undefined }
-                table.getColumn('checkedAt')?.setFilterValue(next.from || next.to ? next : undefined)
+                table
+                    .getColumn('checkedAt')
+                    ?.setFilterValue(next.from || next.to ? next : undefined)
                 table.firstPage()
             },
             handlePageSize: (value) => {

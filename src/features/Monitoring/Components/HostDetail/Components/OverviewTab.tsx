@@ -60,7 +60,9 @@ export default function OverviewTab({ state, handler }: DetailSectionProps) {
                 <output className="text-sm text-muted">{t('hostMonitoring.loading')}</output>
             ) : (
                 <>
-                    {history.samples.length > 0 ? <DurationChart samples={history.samples} /> : null}
+                    {history.samples.length > 0 ? (
+                        <DurationChart samples={history.samples} />
+                    ) : null}
                     <CheckStrip slots={history.slots} />
                     <OutagesList outages={history.outages} />
                     <ChecksTable

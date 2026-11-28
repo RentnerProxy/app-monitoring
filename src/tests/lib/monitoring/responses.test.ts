@@ -16,7 +16,9 @@ test('A host policy reads with its times as dates', () => {
     expect(view.policy?.lastCheckedAt).toBeInstanceOf(Date)
     expect(view.policy?.settings.domain).toBe('app.example.net')
     expect(view.defaults.timeoutMs).toBe(3_000)
-    expect(readHostPolicy(operations.call('get-host-policy', { hostId: 'host-off' })).policy).toBeNull()
+    expect(
+        readHostPolicy(operations.call('get-host-policy', { hostId: 'host-off' })).policy,
+    ).toBeNull()
 })
 
 test('A history reads its checks, outages and the cursor unchanged', () => {
@@ -43,7 +45,10 @@ test('An answer that breaks the contract is refused', () => {
     ]) {
         expect(() => readHostPolicy(value)).toThrow(InvalidResponseError)
     }
-    const history = operations.call('get-host-history', { hostId: 'host-app' }) as Record<string, any>
+    const history = operations.call('get-host-history', { hostId: 'host-app' }) as Record<
+        string,
+        any
+    >
     for (const value of [
         { ...history, samples: [{ ...history.samples[0], status: 'stale' }] },
         { ...history, outages: [{ ...history.outages[0], closedReason: 'forgotten' }] },

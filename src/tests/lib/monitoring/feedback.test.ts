@@ -42,7 +42,9 @@ test('Every failure maps to a toast with a title and a content', () => {
     expect(problemFeedback(problem(403, 'scopeDenied'), 'load').content).toBe(
         'hostMonitoring.permissionDenied',
     )
-    expect(problemFeedback(problem(404, 'notFound'), 'load').content).toBe('monitoring.hostNotFound')
+    expect(problemFeedback(problem(404, 'notFound'), 'load').content).toBe(
+        'monitoring.hostNotFound',
+    )
     expect(problemFeedback(problem(400, 'invalidRequest'), 'save').content).toBe(
         'hostMonitoring.invalid',
     )

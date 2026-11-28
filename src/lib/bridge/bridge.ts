@@ -158,8 +158,10 @@ export function connectBridge(onContext: (context: Context | undefined) => void)
             if (isRecord(result) && result.ok === true && isRecord(result.payload)) {
                 return result.payload
             }
-            throw (isRecord(result) && result.ok === false && readProblem(result.problem)) ||
+            throw (
+                (isRecord(result) && result.ok === false && readProblem(result.problem)) ||
                 unavailableProblem()
+            )
         },
         /** Ask the host to show one of the dialogs the app declares. */
         async confirm(expectedSession: string, dialogId: string) {

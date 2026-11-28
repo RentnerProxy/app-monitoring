@@ -109,12 +109,18 @@ export default function SettingsTab({ state, handler }: DetailSectionProps) {
                                         className={`${inputClassName} font-mono ${error ? 'border-danger' : 'border-line-strong'}`}
                                     />
                                     {hint ? (
-                                        <p id={`${inputId}-hint`} className="m-0 text-xs text-muted">
+                                        <p
+                                            id={`${inputId}-hint`}
+                                            className="m-0 text-xs text-muted"
+                                        >
                                             {t('hostMonitoring.expectedStatusHint')}
                                         </p>
                                     ) : null}
                                     {error ? (
-                                        <p id={`${inputId}-error`} className="m-0 text-xs text-danger">
+                                        <p
+                                            id={`${inputId}-error`}
+                                            className="m-0 text-xs text-danger"
+                                        >
                                             {error}
                                         </p>
                                     ) : null}

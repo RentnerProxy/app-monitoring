@@ -5,7 +5,11 @@ import type { CheckSlot, SampleView } from '@/lib/monitoring/Types/views.types.t
 import { useMonitoringContext } from '../../../Hooks/useMonitoringContext.ts'
 import AvailabilityBadge from '../../AvailabilityBadge.tsx'
 
-export default function CheckStrip({ slots }: { readonly slots: readonly CheckSlot<SampleView>[] }) {
+export default function CheckStrip({
+    slots,
+}: {
+    readonly slots: readonly CheckSlot<SampleView>[]
+}) {
     const { t, formatDateTime } = useMonitoringContext()
     const id = useId()
     return (
@@ -39,7 +43,9 @@ export default function CheckStrip({ slots }: { readonly slots: readonly CheckSl
                                 <dl className="m-0 grid grid-cols-[auto_auto] gap-x-4 gap-y-1">
                                     <dt className="text-muted">{t('hostMonitoring.duration')}</dt>
                                     <dd className="m-0 text-right font-mono">
-                                        {sample.durationMs === null ? '—' : `${sample.durationMs} ms`}
+                                        {sample.durationMs === null
+                                            ? '—'
+                                            : `${sample.durationMs} ms`}
                                     </dd>
                                     <dt className="text-muted">{t('hostMonitoring.httpStatus')}</dt>
                                     <dd className="m-0 text-right font-mono">
@@ -51,7 +57,9 @@ export default function CheckStrip({ slots }: { readonly slots: readonly CheckSl
                         </>
                     ) : (
                         <span className="block h-7 rounded-sm border border-line bg-surface-hover">
-                            <span className="sr-only">{t('hostMonitoring.states.not_checked')}</span>
+                            <span className="sr-only">
+                                {t('hostMonitoring.states.not_checked')}
+                            </span>
                         </span>
                     )}
                 </li>

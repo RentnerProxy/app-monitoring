@@ -125,9 +125,13 @@ export default function ChecksTable({ samples, more, loadingMore, onLoadMore }: 
                                         <AvailabilityBadge availability={sample.status} />
                                     </td>
                                     <td className="px-3 py-2 font-mono whitespace-nowrap">
-                                        {sample.durationMs === null ? '—' : `${sample.durationMs} ms`}
+                                        {sample.durationMs === null
+                                            ? '—'
+                                            : `${sample.durationMs} ms`}
                                     </td>
-                                    <td className="px-3 py-2 font-mono">{sample.httpStatus ?? '—'}</td>
+                                    <td className="px-3 py-2 font-mono">
+                                        {sample.httpStatus ?? '—'}
+                                    </td>
                                     <td className="px-3 py-2">
                                         {t(`hostMonitoring.codes.${sample.code}`)}
                                     </td>

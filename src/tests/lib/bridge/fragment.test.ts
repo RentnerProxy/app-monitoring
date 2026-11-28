@@ -38,8 +38,16 @@ test('A host ID that does not match HostSelector never reaches an operation', ()
         const target = readFrameTarget(hash)
         expect(target.hostId, hash).toBeUndefined()
     }
-    const pattern = new RegExp(openapi.components.schemas.HostSelector.properties.hostId.pattern, 'u')
-    for (const hostId of ['host-app', 'a', 'a'.repeat(64), '0b9e3c1e-5d2f-4c55-9a0e-1f2a3b4c5d6e']) {
+    const pattern = new RegExp(
+        openapi.components.schemas.HostSelector.properties.hostId.pattern,
+        'u',
+    )
+    for (const hostId of [
+        'host-app',
+        'a',
+        'a'.repeat(64),
+        '0b9e3c1e-5d2f-4c55-9a0e-1f2a3b4c5d6e',
+    ]) {
         expect(pattern.test(hostId)).toBe(true)
         expect(readFrameTarget(`#slot=proxyHostTab&hostId=${hostId}`).hostId).toBe(hostId)
     }

@@ -80,7 +80,8 @@ export function useDurationChartLogic(samples: readonly SampleView[]) {
                             {
                                 label: t('hostMonitoring.duration'),
                                 value: milliseconds.format(row.durationMs),
-                                color: row.status === 'unhealthy' ? 'var(--danger)' : 'var(--accent)',
+                                color:
+                                    row.status === 'unhealthy' ? 'var(--danger)' : 'var(--accent)',
                             },
                             {
                                 label: t('hostMonitoring.status'),

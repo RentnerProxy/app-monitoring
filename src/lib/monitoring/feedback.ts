@@ -65,7 +65,8 @@ export function problemFeedback(error: unknown, action: 'load' | 'save'): Feedba
             return {
                 severity: 'error',
                 title: 'hostMonitoring.appUnavailable',
-                content: action === 'save' ? 'hostMonitoring.saveError' : 'hostMonitoring.loadError',
+                content:
+                    action === 'save' ? 'hostMonitoring.saveError' : 'hostMonitoring.loadError',
             }
     }
 }

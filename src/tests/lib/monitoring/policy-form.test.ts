@@ -63,7 +63,10 @@ test('Only exact domains can be monitored, never a wildcard', () => {
 })
 
 test('A host without a policy starts from the defaults and its first exact domain', () => {
-    expect(startingSettings(view(null))).toEqual({ ...MONITORING_DEFAULTS, domain: 'app.example.net' })
+    expect(startingSettings(view(null))).toEqual({
+        ...MONITORING_DEFAULTS,
+        domain: 'app.example.net',
+    })
     expect(startingSettings({ ...view(null), domains: ['*.example.net'] }).domain).toBe('')
 })
 
@@ -74,9 +77,9 @@ test('Every number must be a whole number in its range', () => {
         intervalSeconds: { kind: 'range', min: 30, max: 86_400 },
     })
     for (const value of ['', '1.5', '-3', 'abc', '600 0']) {
-        expect(validateDraft({ ...values, failureThreshold: value }, domains).failureThreshold).toEqual(
-            { kind: 'range', min: 1, max: 20 },
-        )
+        expect(
+            validateDraft({ ...values, failureThreshold: value }, domains).failureThreshold,
+        ).toEqual({ kind: 'range', min: 1, max: 20 })
     }
     expect(validateDraft({ ...values, expectedStatus: ' 204 ' }, domains)).toEqual({})
     expect(validateDraft({ ...values, domain: '*.example.net' }, domains)).toEqual({
@@ -131,7 +134,11 @@ test('The first policy starts a ready draft with its version as the base of a sa
 test('A clean draft adopts a newer policy, the same policy changes nothing', () => {
     const draft = synced('v1')
     expect(reduceDraft(draft, { type: 'sync', owner, view: view('v1') })).toBe(draft)
-    const newer = reduceDraft(draft, { type: 'sync', owner, view: view('v2', { intervalSeconds: 90 }) })
+    const newer = reduceDraft(draft, {
+        type: 'sync',
+        owner,
+        view: view('v2', { intervalSeconds: 90 }),
+    })
     expect(newer).toMatchObject({ baseVersion: 'v2', conflict: false })
     expect(newer.values.intervalSeconds).toBe('90')
 })
@@ -140,12 +147,19 @@ test('A policy that changed under a dirty draft is a conflict until the draft is
     const dirty = edit(synced('v1'), '90')
     expect(isDraftDirty(dirty)).toBe(true)
     expect(reduceDraft(dirty, { type: 'sync', owner, view: view('v1') })).toBe(dirty)
-    const conflict = reduceDraft(dirty, { type: 'sync', owner, view: view('v2', { timeoutMs: 5_000 }) })
+    const conflict = reduceDraft(dirty, {
+        type: 'sync',
+        owner,
+        view: view('v2', { timeoutMs: 5_000 }),
+    })
     expect(conflict).toMatchObject({ conflict: true, baseVersion: 'v1' })
     // The edits and the version they started from stay; a later poll changes nothing.
     expect(conflict.values.intervalSeconds).toBe('90')
     expect(reduceDraft(conflict, { type: 'sync', owner, view: view('v3') })).toBe(conflict)
-    const discarded = reduceDraft(conflict, { type: 'discard', view: view('v3', { timeoutMs: 5_000 }) })
+    const discarded = reduceDraft(conflict, {
+        type: 'discard',
+        view: view('v3', { timeoutMs: 5_000 }),
+    })
     expect(discarded).toMatchObject({ conflict: false, baseVersion: 'v3' })
     expect(discarded.values.timeoutMs).toBe('5000')
     expect(isDraftDirty(discarded)).toBe(false)
@@ -159,14 +173,18 @@ test('A saved policy resets the draft to the saved values and version', () => {
     expect(saved).toMatchObject({ baseVersion: 'v2', conflict: false })
     expect(isDraftDirty(saved)).toBe(false)
     // The saved answer and the next poll are the same version: no conflict.
-    expect(reduceDraft(saved, { type: 'sync', owner, view: view('v2', { intervalSeconds: 90 }) })).toBe(
-        saved,
-    )
+    expect(
+        reduceDraft(saved, { type: 'sync', owner, view: view('v2', { intervalSeconds: 90 }) }),
+    ).toBe(saved)
 })
 
 test('Another host or session starts a new draft, a denied read erases it', () => {
     const dirty = edit(synced('v1'), '90')
-    const other = reduceDraft(dirty, { type: 'sync', owner: 'session:host-other', view: view('v7') })
+    const other = reduceDraft(dirty, {
+        type: 'sync',
+        owner: 'session:host-other',
+        view: view('v7'),
+    })
     expect(other).toMatchObject({ owner: 'session:host-other', baseVersion: 'v7', conflict: false })
     expect(isDraftDirty(other)).toBe(false)
     expect(reduceDraft(dirty, { type: 'clear' })).toEqual(emptyDraft())

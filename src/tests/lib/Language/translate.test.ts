@@ -15,7 +15,8 @@ function entries(value: unknown, prefix = ''): [string, string][] {
     )
 }
 
-const placeholders = (message: string) => [...message.matchAll(/\{\{(\w+)\}\}/gu)].map((match) => match[1]).toSorted()
+const placeholders = (message: string) =>
+    [...message.matchAll(/\{\{(\w+)\}\}/gu)].map((match) => match[1]).toSorted()
 
 test('A host locale picks its language, anything else English', () => {
     expect(resolveLanguage('de-DE')).toBe('de')
@@ -30,13 +31,24 @@ test('A host locale picks its language, anything else English', () => {
 
 test('Every language has the keys and placeholders of English, and no empty message', () => {
     const english = new Map(entries(locales.en))
-    expect(Object.keys(locales).toSorted()).toEqual(['de', 'en', 'es', 'fr', 'it', 'nl', 'pl', 'pt'])
+    expect(Object.keys(locales).toSorted()).toEqual([
+        'de',
+        'en',
+        'es',
+        'fr',
+        'it',
+        'nl',
+        'pl',
+        'pt',
+    ])
     for (const [language, messages] of Object.entries(locales)) {
         const translated = new Map(entries(messages))
         expect([...translated.keys()].toSorted(), language).toEqual([...english.keys()].toSorted())
         for (const [key, message] of translated) {
             expect(message.trim().length, `${language} ${key}`).toBeGreaterThan(0)
-            expect(placeholders(message), `${language} ${key}`).toEqual(placeholders(english.get(key) ?? ''))
+            expect(placeholders(message), `${language} ${key}`).toEqual(
+                placeholders(english.get(key) ?? ''),
+            )
         }
     }
 })

@@ -31,7 +31,12 @@ import type {
 import { useHostHistory } from './useHostHistory.ts'
 import { usePolicyDraft } from './usePolicyDraft.ts'
 
-const statuses: readonly string[] = ['all', 'healthy', 'unhealthy', 'unknown'] satisfies HistoryStatus[]
+const statuses: readonly string[] = [
+    'all',
+    'healthy',
+    'unhealthy',
+    'unknown',
+] satisfies HistoryStatus[]
 const periods: readonly string[] = ['recent', 'hour', 'day', 'week'] satisfies HistoryPeriod[]
 const numericFields = numericSettings.map((name) => {
     const [min, max] = savableRange(name)
@@ -50,7 +55,9 @@ function isPeriod(value: string): value is HistoryPeriod {
  * One host's monitoring: the current state, the Overview tab with its history and the Settings tab
  * with the policy draft. Everything refreshes every 15 s until the platform denies a read.
  */
-export function useHostDetailLogic({ hostId }: Pick<HostDetailProps, 'hostId'>): HostDetailLogicResult {
+export function useHostDetailLogic({
+    hostId,
+}: Pick<HostDetailProps, 'hostId'>): HostDetailLogicResult {
     const { session, ready, call, t, canWrite, denyWrite } = useMonitoringContext()
     const queryClient = useQueryClient()
     const id = useId()
@@ -126,8 +133,13 @@ export function useHostDetailLogic({ hostId }: Pick<HostDetailProps, 'hostId'>):
     })
 
     const failing =
-        policyQuery.isError && policyQuery.data === undefined && !denied && !hasProblemStatus(policyQuery.error, 404)
-    const announceLoadError = useEffectEvent(() => announce(problemFeedback(policyQuery.error, 'load')))
+        policyQuery.isError &&
+        policyQuery.data === undefined &&
+        !denied &&
+        !hasProblemStatus(policyQuery.error, 404)
+    const announceLoadError = useEffectEvent(() =>
+        announce(problemFeedback(policyQuery.error, 'load')),
+    )
     useEffect(() => {
         if (failing) announceLoadError()
     }, [failing])

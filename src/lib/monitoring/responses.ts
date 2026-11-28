@@ -182,8 +182,7 @@ export function readHostPolicy(value: unknown): HostPolicyView {
     const domains = readEach(value.domains, (domain) =>
         typeof domain === 'string' ? domain : undefined,
     )
-    if (policy === undefined || !defaults || !domains)
-        throw new InvalidResponseError('host policy')
+    if (policy === undefined || !defaults || !domains) throw new InvalidResponseError('host policy')
     return { hostId: value.hostId, hostname: value.hostname, domains, policy, defaults }
 }
 
@@ -200,7 +199,14 @@ function readSample(value: unknown): SampleView | undefined {
         httpStatus === undefined
     )
         return
-    return { id: value.id, checkedAt, status: value.status, code: value.code, durationMs, httpStatus }
+    return {
+        id: value.id,
+        checkedAt,
+        status: value.status,
+        code: value.code,
+        durationMs,
+        httpStatus,
+    }
 }
 
 function readOutage(value: unknown): OutageView | undefined {

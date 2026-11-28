@@ -20,7 +20,12 @@ const samples: SampleView[] = Array.from({ length: 25 }, (_, index): SampleView 
         id: `check-${index}`,
         checkedAt: new Date(newest - index * 60_000),
         status: kind === 0 ? 'healthy' : kind === 1 ? 'unhealthy' : 'unknown',
-        code: kind === 0 ? 'expected_status' : kind === 1 ? 'unexpected_status' : 'runtime_unavailable',
+        code:
+            kind === 0
+                ? 'expected_status'
+                : kind === 1
+                  ? 'unexpected_status'
+                  : 'runtime_unavailable',
         durationMs: kind === 2 ? null : index * 10,
         httpStatus: kind === 0 ? 200 : kind === 1 ? 503 : null,
     }
@@ -43,7 +48,9 @@ function createTable(data: SampleView[] = samples) {
         getRowId: (sample) => sample.id,
         globalFilterFn: checksSearch(
             (sample) =>
-                [sample.status, sample.code, sample.durationMs ?? '', sample.httpStatus ?? ''].join(' '),
+                [sample.status, sample.code, sample.durationMs ?? '', sample.httpStatus ?? ''].join(
+                    ' ',
+                ),
             'en',
         ),
         autoResetPageIndex: false,
@@ -72,7 +79,9 @@ test('Status and outcome filters match exactly', () => {
     const table = createTable()
     table.setColumnFilters([{ id: 'status', value: 'healthy' }])
     expect(table.getFilteredRowModel().rows).toHaveLength(9)
-    expect(table.getFilteredRowModel().rows.every((row) => row.original.status === 'healthy')).toBe(true)
+    expect(table.getFilteredRowModel().rows.every((row) => row.original.status === 'healthy')).toBe(
+        true,
+    )
     // "unhealthy" contains "healthy", but an exact filter does not match it.
     table.setColumnFilters([{ id: 'code', value: 'runtime_unavailable' }])
     expect(table.getFilteredRowModel().rows).toHaveLength(8)

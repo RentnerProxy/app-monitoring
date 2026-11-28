@@ -73,7 +73,12 @@ export const fixtureHosts: FixtureHost[] = [
         enabled: true,
         domains: ['legacy.example.net'],
     },
-    { id: 'host-wild', hostname: 'wild.example.net', enabled: true, domains: ['*.wild.example.net'] },
+    {
+        id: 'host-wild',
+        hostname: 'wild.example.net',
+        enabled: true,
+        domains: ['*.wild.example.net'],
+    },
 ]
 
 const minute = 60_000
@@ -104,7 +109,13 @@ function appHistory(now: number) {
             samples.push(sample(checkedAt, 'unhealthy', 'unexpected_status', 41, 503))
         } else {
             samples.push(
-                sample(checkedAt, 'healthy', 'expected_status', 20 + ((index * 17) % 90), index % 9 ? 200 : 301),
+                sample(
+                    checkedAt,
+                    'healthy',
+                    'expected_status',
+                    20 + ((index * 17) % 90),
+                    index % 9 ? 200 : 301,
+                ),
             )
         }
     }
@@ -140,7 +151,11 @@ function downHistory(now: number) {
     return { samples, outages: [outage] }
 }
 
-function policy(settings: MonitoringSettings, state: MonitoringState, history: ReturnType<typeof appHistory>) {
+function policy(
+    settings: MonitoringSettings,
+    state: MonitoringState,
+    history: ReturnType<typeof appHistory>,
+) {
     return { id: randomUUID(), version: randomUUID(), settings, state, ...history }
 }
 
@@ -163,21 +178,40 @@ export function createFixtureOperations(hosts: readonly FixtureHost[] = fixtureH
     const policies = new Map<string, FixturePolicy>([
         [
             'host-app',
-            policy({ ...MONITORING_DEFAULTS, domain: 'app.example.net', enabled: true }, 'healthy', appHistory(started)),
+            policy(
+                { ...MONITORING_DEFAULTS, domain: 'app.example.net', enabled: true },
+                'healthy',
+                appHistory(started),
+            ),
         ],
         [
             'host-down',
-            policy({ ...MONITORING_DEFAULTS, domain: 'down.example.net', enabled: true }, 'unhealthy', downHistory(started)),
+            policy(
+                { ...MONITORING_DEFAULTS, domain: 'down.example.net', enabled: true },
+                'unhealthy',
+                downHistory(started),
+            ),
         ],
         [
             // Imported from built-in monitoring with a timeout above the app's probe deadline.
             'host-legacy',
             policy(
-                { ...MONITORING_DEFAULTS, domain: 'legacy.example.net', enabled: true, timeoutMs: 10_000 },
+                {
+                    ...MONITORING_DEFAULTS,
+                    domain: 'legacy.example.net',
+                    enabled: true,
+                    timeoutMs: 10_000,
+                },
                 'healthy',
                 {
                     samples: Array.from({ length: 12 }, (_, index) =>
-                        sample(started - 40_000 - index * minute, 'healthy', 'expected_status', 150 + index, 200),
+                        sample(
+                            started - 40_000 - index * minute,
+                            'healthy',
+                            'expected_status',
+                            150 + index,
+                            200,
+                        ),
                     ),
                     outages: [],
                 },
@@ -194,7 +228,8 @@ export function createFixtureOperations(hosts: readonly FixtureHost[] = fixtureH
     function policyView(entry: FixturePolicy, owner: FixtureHost) {
         const last = entry.samples[0]
         const now = new Date()
-        const checked = entry.settings.enabled && owner.enabled && owner.domains.includes(entry.settings.domain)
+        const checked =
+            entry.settings.enabled && owner.enabled && owner.domains.includes(entry.settings.domain)
         return {
             id: entry.id,
             version: entry.version,
@@ -218,7 +253,10 @@ export function createFixtureOperations(hosts: readonly FixtureHost[] = fixtureH
             lastCode: last?.code ?? null,
             lastDurationMs: last?.durationMs ?? null,
             lastHttpStatus: last?.httpStatus ?? null,
-            nextCheckAt: checked && last ? iso(last.checkedAt + entry.settings.intervalSeconds * 1_000) : null,
+            nextCheckAt:
+                checked && last
+                    ? iso(last.checkedAt + entry.settings.intervalSeconds * 1_000)
+                    : null,
         }
     }
 
@@ -266,9 +304,16 @@ export function createFixtureOperations(hosts: readonly FixtureHost[] = fixtureH
         },
         'save-host-policy'(input) {
             const owner = host(input.hostId)
-            const settings = { ...MONITORING_DEFAULTS, ...(input.settings as object) } as MonitoringSettings
+            const settings = {
+                ...MONITORING_DEFAULTS,
+                ...(input.settings as object),
+            } as MonitoringSettings
             if (!owner.domains.includes(settings.domain)) {
-                throw new FixtureError(400, 'invalidRequest', 'The domain does not belong to the host')
+                throw new FixtureError(
+                    400,
+                    'invalidRequest',
+                    'The domain does not belong to the host',
+                )
             }
             const existing = policies.get(owner.id)
             if (existing && sameSettings(existing.settings, settings)) return hostPolicy(owner)
@@ -291,7 +336,10 @@ export function createFixtureOperations(hosts: readonly FixtureHost[] = fixtureH
             const status = typeof input.status === 'string' ? input.status : 'all'
             const since = typeof input.since === 'string' ? Date.parse(input.since) : undefined
             const before = isRecord(input.before)
-                ? { checkedAt: Date.parse(String(input.before.checkedAt)), id: String(input.before.id) }
+                ? {
+                      checkedAt: Date.parse(String(input.before.checkedAt)),
+                      id: String(input.before.id),
+                  }
                 : undefined
             const limit = typeof input.limit === 'number' ? input.limit : 50
             const matching = entry.samples
@@ -303,13 +351,21 @@ export function createFixtureOperations(hosts: readonly FixtureHost[] = fixtureH
                             check.checkedAt < before.checkedAt ||
                             (check.checkedAt === before.checkedAt && check.id < before.id)),
                 )
-                .toSorted((left, right) => right.checkedAt - left.checkedAt || (left.id < right.id ? 1 : -1))
+                .toSorted(
+                    (left, right) =>
+                        right.checkedAt - left.checkedAt || (left.id < right.id ? 1 : -1),
+                )
             const page = matching.slice(0, limit)
             const last = page.at(-1)
             return {
                 samples: page.map((check) => ({ ...check, checkedAt: iso(check.checkedAt) })),
                 outages: entry.outages
-                    .filter((outage) => since === undefined || outage.closedAt === null || outage.closedAt >= since)
+                    .filter(
+                        (outage) =>
+                            since === undefined ||
+                            outage.closedAt === null ||
+                            outage.closedAt >= since,
+                    )
                     .slice(0, limit)
                     .map((outage) => ({
                         ...outage,
@@ -320,7 +376,9 @@ export function createFixtureOperations(hosts: readonly FixtureHost[] = fixtureH
                         closedAt: iso(outage.closedAt),
                     })),
                 nextCursor:
-                    matching.length > limit && last ? { checkedAt: iso(last.checkedAt), id: last.id } : null,
+                    matching.length > limit && last
+                        ? { checkedAt: iso(last.checkedAt), id: last.id }
+                        : null,
             }
         },
     }
@@ -341,7 +399,10 @@ export function createFixtureOperations(hosts: readonly FixtureHost[] = fixtureH
             const entry = policies.get(hostId)
             if (!entry) return false
             entry.version = randomUUID()
-            entry.settings = { ...entry.settings, intervalSeconds: entry.settings.intervalSeconds === 90 ? 120 : 90 }
+            entry.settings = {
+                ...entry.settings,
+                intervalSeconds: entry.settings.intervalSeconds === 90 ? 120 : 90,
+            }
             return true
         },
     }

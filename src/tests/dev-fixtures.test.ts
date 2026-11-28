@@ -33,7 +33,10 @@ function failure(run: () => unknown) {
 test('The fixture overview pages through every host like the app', () => {
     const operations = createFixtureOperations()
     const first = call(operations, 'get-overview', { limit: 2 })
-    expect(first.hosts.map((host: { hostId: string }) => host.hostId)).toEqual(['host-app', 'host-down'])
+    expect(first.hosts.map((host: { hostId: string }) => host.hostId)).toEqual([
+        'host-app',
+        'host-down',
+    ])
     const rest = call(operations, 'get-overview', { limit: 100, cursor: first.nextCursor })
     expect(rest.nextCursor).toBeNull()
     expect(rest.hosts.map((host: { availability: string }) => host.availability)).toEqual([
@@ -45,7 +48,9 @@ test('The fixture overview pages through every host like the app', () => {
 
 test('The fixture policies cover a stored policy, none, and an imported 10,000 ms timeout', () => {
     const operations = createFixtureOperations()
-    expect(call(operations, 'get-host-policy', { hostId: 'host-app' }).policy.availability).toBe('healthy')
+    expect(call(operations, 'get-host-policy', { hostId: 'host-app' }).policy.availability).toBe(
+        'healthy',
+    )
     expect(call(operations, 'get-host-policy', { hostId: 'host-off' }).policy).toBeNull()
     expect(
         call(operations, 'get-host-policy', { hostId: 'host-legacy' }).policy.settings.timeoutMs,
@@ -83,9 +88,9 @@ test('The fixture history pages by cursor and filters by status and time', () =>
         status: 'unhealthy',
         limit: 100,
     })
-    expect(unhealthy.samples.every((sample: { status: string }) => sample.status === 'unhealthy')).toBe(
-        true,
-    )
+    expect(
+        unhealthy.samples.every((sample: { status: string }) => sample.status === 'unhealthy'),
+    ).toBe(true)
     const hour = call(operations, 'get-host-history', {
         hostId: 'host-app',
         since: new Date(Date.now() - 3_600_000).toISOString(),
@@ -103,7 +108,11 @@ test('A fixture save uses optimistic concurrency, and another user can change th
     const settings = { ...before.policy.settings, intervalSeconds: 90 }
     expect(
         failure(() =>
-            operations.call('save-host-policy', { hostId: 'host-app', expectedVersion: null, settings }),
+            operations.call('save-host-policy', {
+                hostId: 'host-app',
+                expectedVersion: null,
+                settings,
+            }),
         ),
     ).toEqual({ status: 409, code: 'conflict' })
     const saved = call(operations, 'save-host-policy', {

@@ -54,7 +54,8 @@ export default function HostList({ onOpenHost }: HostListProps) {
                                         <AvailabilityBadge availability={host.availability} />
                                     </td>
                                     <td className="px-3 py-2 font-mono">
-                                        {host.lastHttpStatus !== null && host.lastDurationMs !== null
+                                        {host.lastHttpStatus !== null &&
+                                        host.lastDurationMs !== null
                                             ? `${host.lastDurationMs} ms`
                                             : '–'}
                                     </td>
