@@ -727,6 +727,90 @@ linuxDatabaseTest(
 )
 
 linuxDatabaseTest(
+    'An import of another export that the platform committed is finished, not discarded, when the abort learns of it',
+    async () => {
+        await withHandoffHarness(
+            { handoff: { parts: brokenExports()['no end part'].parts } },
+            async (harness) => {
+                const { sql, state } = harness
+                const racing: PlatformPorts = {
+                    ...harness.ports,
+                    async abortHandoff(digest, reason, detail, signal) {
+                        replaceHandoffExport(state, { parts: exportParts() })
+                        const dying: PlatformPorts = {
+                            ...harness.ports,
+                            async commitHandoff(committed, aborted) {
+                                await harness.ports.commitHandoff(committed, aborted)
+                                throw new Error('The process died')
+                            },
+                        }
+                        const other = newHandoff(harness, dying)
+                        await expect(other.handoff.step()).rejects.toThrow('The process died')
+                        expect(await readHandoffRecord(sql)).toMatchObject({ phase: 'imported' })
+                        await harness.ports.abortHandoff(digest, reason, detail, signal)
+                    },
+                }
+                const { handoff } = newHandoff(harness, racing)
+                await handoff.prepare()
+                expect(await handoff.step()).toBe('committed')
+                // B's rows survive and the commit is finished locally.
+                expect(await dump(sql)).toEqual(expected())
+                expect(await readHandoffRecord(sql)).toMatchObject({
+                    phase: 'committed',
+                    digest: state.handoff.digest,
+                })
+                expect(await isFrozen(sql)).toBe(false)
+            },
+        )
+    },
+    30_000,
+)
+
+linuxDatabaseTest(
+    'An import is kept, frozen and untouched when the platform committed neither the refused nor the imported digest',
+    async () => {
+        await withHandoffHarness(
+            { handoff: { parts: brokenExports()['no end part'].parts } },
+            async (harness) => {
+                const { sql, state } = harness
+                const racing: PlatformPorts = {
+                    ...harness.ports,
+                    async abortHandoff(digest, reason, detail, signal) {
+                        replaceHandoffExport(state, { parts: exportParts() })
+                        const dying: PlatformPorts = {
+                            ...harness.ports,
+                            async commitHandoff(committed, aborted) {
+                                await harness.ports.commitHandoff(committed, aborted)
+                                throw new Error('The process died')
+                            },
+                        }
+                        const other = newHandoff(harness, dying)
+                        await expect(other.handoff.step()).rejects.toThrow('The process died')
+                        // The platform now reports a committed export that is neither A nor B.
+                        state.handoff.digest = '9'.repeat(64)
+                        await harness.ports.abortHandoff(digest, reason, detail, signal)
+                    },
+                }
+                const { handoff } = newHandoff(harness, racing)
+                await handoff.prepare()
+                const imported = (await readHandoffRecord(sql))?.digest
+                expect(await handoff.step()).toBe('failed')
+                expect(await dump(sql)).toEqual(expected())
+                const record = await readHandoffRecord(sql)
+                expect(record).toMatchObject({ phase: 'imported' })
+                expect(record?.digest).not.toBe(imported)
+                expect(await isFrozen(sql)).toBe(true)
+                // Another look changes nothing either.
+                expect(await handoff.step()).toBe('failed')
+                expect(await dump(sql)).toEqual(expected())
+                expect(await isFrozen(sql)).toBe(true)
+            },
+        )
+    },
+    30_000,
+)
+
+linuxDatabaseTest(
     'An export that was replaced while it is refused is looked at again and imported',
     async () => {
         await withHandoffHarness(

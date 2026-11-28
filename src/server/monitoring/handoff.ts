@@ -216,11 +216,29 @@ export function createHandoff(deps: HandoffDeps) {
             deps.onCommitted?.()
             return 'committed'
         }
-        if (record?.phase === 'imported' && record.digest === digest) {
-            await finish(digest, record.detail)
-            return 'committed'
+        if (record?.phase === 'imported') {
+            // Rows that the app imported are never discarded here, whatever digest they belong to:
+            // the platform's own status says which export it committed.
+            const status = await ports.getHandoff(signal)
+            if (status.state !== 'committed') return 'reinspect'
+            return keepImport(record, status.digest)
         }
         await fail(digest, 'committedWithoutImport')
+        return 'failed'
+    }
+
+    /**
+     * The platform committed `committed` while the app holds an import. When it is the same export,
+     * the commit is finished locally. Otherwise rows and record stay as they are and the engine
+     * stays frozen: nothing is deleted for a handoff the platform committed, and the next pass
+     * looks at the same record again.
+     */
+    async function keepImport(record: HandoffRecord, committed: string): Promise<Pass> {
+        if (record.digest === committed) {
+            await finish(committed, record.detail)
+            return 'committed'
+        }
+        log('handoff.committedOther')
         return 'failed'
     }
 
@@ -317,10 +335,7 @@ export function createHandoff(deps: HandoffDeps) {
             status = await ports.beginHandoff(signal)
         }
         if (status.state === 'committed') {
-            if (record?.phase === 'imported' && record.digest === status.digest) {
-                await finish(status.digest, record.detail)
-                return 'committed'
-            }
+            if (record?.phase === 'imported') return keepImport(record, status.digest)
             // The platform gave monitoring to this installation without this app's import: its
             // rows are gone, so running on would lose the history and the open outages. A refusal
             // that was waiting for its abort can no longer be told.
@@ -340,6 +355,13 @@ export function createHandoff(deps: HandoffDeps) {
             } catch (error) {
                 const refusal = refusalOf(error)
                 if (!refusal) throw error
+                // An import of another export that the platform committed meanwhile is not ours to
+                // discard, even though this export is refused.
+                const current = await readHandoffRecord(sql)
+                if (current?.phase === 'imported' && current.digest !== digest) {
+                    const latest = await ports.getHandoff(signal)
+                    if (latest.state === 'committed') return keepImport(current, latest.digest)
+                }
                 const failed = await fail(digest, refusal.detail ?? refusal.reason, refusal)
                 return abort(digest, failed, refusal)
             }
