@@ -8,6 +8,11 @@ import appConfig from '../../app.config.json'
 import { isRecord } from '../../src/lib/guards.ts'
 import { startDevCore, type DevHost, type DevProbeScript } from './core.ts'
 import { provisionDevDatabase } from './database.ts'
+import {
+    createDevPlatformState,
+    type DevHandoffOptions,
+    type DevPlatformState,
+} from './platform-state.ts'
 
 const timeoutMs = 5_000
 const versions = { appProtocol: '1.0.0', platformApi: '1.0.0', uiBridge: '1.0.0' }
@@ -23,6 +28,10 @@ interface RuntimeOptions {
     /** Proxy hosts the stub lists and probes. */
     hosts?: readonly DevHost[]
     probe?: DevProbeScript
+    /** The built-in monitoring the stub hands over. Defaults to a platform without rows. */
+    handoff?: DevHandoffOptions
+    /** The platform state of an earlier runtime: the same platform, the app restarted. */
+    state?: DevPlatformState
     /** The database name for the provisioned roles and database. Defaults to dev. */
     databaseName?: string
 }
@@ -41,6 +50,8 @@ export async function startDevRuntime({
     databaseAdminUrl,
     hosts,
     probe,
+    handoff,
+    state,
     databaseName = 'dev',
 }: RuntimeOptions) {
     if (process.platform !== 'linux') {
@@ -158,6 +169,7 @@ export async function startDevRuntime({
             rejectContext,
             ...(hosts && { hosts }),
             ...(probe && { probe }),
+            state: state ?? createDevPlatformState(handoff),
         })
         const platform = core
         const descriptor = {
