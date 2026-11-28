@@ -1,15 +1,22 @@
 import { join } from 'node:path'
 
 import openapi from '../../api/openapi.json'
+import app from '../../app.config.json'
 import { isRecord, isRecordId } from '../../src/lib/guards.ts'
 
 import type { DevHost, DevProbeScript } from './core.ts'
+import { createFixtureOperations, FixtureError } from './fixtures.ts'
 import { startDevRuntime } from './runtime.ts'
 
 interface DevHostOptions {
     uiDirectory: string
+    /**
+     * Serve the UI operations from in-memory fixtures instead of the app: no Linux runtime and no
+     * database, for local UI work on any system and for the browser tests of the UI.
+     */
+    fixtures?: boolean
     executable?: string
-    dataDirectory: string
+    dataDirectory?: string
     databaseAdminUrl?: string
     hosts?: readonly DevHost[]
     probe?: DevProbeScript
@@ -17,7 +24,15 @@ interface DevHostOptions {
     port?: number
 }
 
+/** The permission keys of the app a user of the stub holds, as the platform grants them. */
+const permissionVariants: Record<string, readonly string[]> = {
+    write: ['monitoring-read', 'monitoring-write'],
+    read: ['monitoring-read'],
+    none: [],
+}
+
 const assetPrefix = '/__app-ui/monitoring-fixture/'
+const installationId = 'monitoring-fixture'
 const { routes, dialogs } = openapi['x-rentnerproxy-ui']
 const assets = new Map([
     ['index.html', { mime: 'text/html; charset=utf-8', destination: 'iframe' }],
@@ -38,8 +53,21 @@ const hostPolicy = [
     "frame-src 'self'",
     "connect-src 'self'",
 ].join('; ')
+const locales: readonly (readonly [string, string])[] = [
+    ['en', 'English'],
+    ['de', 'Deutsch'],
+    ['es', 'Español'],
+    ['fr-FR', 'Français'],
+    ['it', 'Italiano'],
+    ['nl', 'Nederlands'],
+    ['pl', 'Polski'],
+    ['pt-PT', 'Português'],
+    ['ja', '日本語 (English fallback)'],
+]
+const options = (values: readonly (readonly [string, string])[]) =>
+    values.map(([value, label]) => `<option value="${value}">${label}</option>`).join('')
 
-function hostDocument(installationId: string, generation: number) {
+function hostDocument(generation: number, fixtures: boolean) {
     return `<!doctype html>
 <html lang="en">
 <head>
@@ -50,12 +78,20 @@ function hostDocument(installationId: string, generation: number) {
 </head>
 <body data-installation-id="${installationId}" data-installation-generation="${generation}">
     <h1>Monitoring app development</h1>
-    <p>Local Platform stub</p>
+    <p>Local Platform stub${fixtures ? ' with fixture operations' : ''}</p>
     <label>Theme <select id="theme"><option value="light">Light</option><option value="dark">Dark</option></select></label>
-    <label>Language <select id="locale"><option value="en">English</option><option value="de">Deutsch</option><option value="fr-FR">Français</option></select></label>
-    <label>Route <select id="route">${routes.map((route) => `<option value="${route}">${route}</option>`).join('')}</select></label>
+    <label>Language <select id="locale">${options(locales)}</select></label>
+    <label>Route <select id="route">${options(routes.map((route) => [route, route]))}</select></label>
+    <label>Slot <select id="slot">${options(app.ui.slots.map((slot) => [slot, slot]))}</select></label>
+    <label>Host ID <input id="host-id" value="host-app" size="16"></label>
+    <label>Permissions <select id="permissions">${options([
+        ['write', 'Read and write'],
+        ['read', 'Read only'],
+        ['none', 'No access'],
+    ])}</select></label>
     <label><input id="app-ready" type="checkbox" checked> App ready</label>
     <button id="replace-frame" type="button">Replace app</button>
+    ${fixtures ? '<button id="touch-policy" type="button">Change policy elsewhere</button>' : ''}
     <div id="bridge-failed" role="alert" hidden>
         <p>The app did not connect to the local Platform.</p>
         <button id="retry-frame" type="button">Reload app</button>
@@ -103,9 +139,45 @@ function assetResponse(request: Request, pathname: string, origin: string, uiDir
     })
 }
 
-/** Serve built UI and a bootstrapped app on loopback for local development and browser smoke tests. */
+/** A refused call as the platform answers the UI: its own code for the status, never the app's. */
+function problem(status: number, code: string, title: string) {
+    return { ok: false, problem: { type: 'urn:rentnerproxy:problem:' + code, title, status, code } }
+}
+
+/** The platform maps the status of an app error onto its UI problems (`transport.server.ts`). */
+function appProblem(status: number) {
+    switch (status) {
+        case 400:
+            return problem(400, 'invalidRequest', 'Invalid app UI request.')
+        case 404:
+            return problem(404, 'notFound', 'This app UI is unavailable.')
+        case 409:
+            return problem(409, 'conflict', 'The app rejected the current request state.')
+        case 412:
+            return problem(409, 'staleGeneration', 'The app has changed. Reload its UI.')
+        case 413:
+            return problem(413, 'payloadTooLarge', 'App UI payload is too large.')
+        case 429:
+            return problem(429, 'rateLimited', 'The app has too many active requests.')
+        case 502:
+            return problem(502, 'appUnavailable', 'The app backend is unavailable.')
+        default:
+            return problem(503, 'unavailable', 'App UI is unavailable.')
+    }
+}
+
+function permissionKey(operationId: string) {
+    const path = (openapi.paths as Record<string, { post?: unknown }>)[`/app/v1/api/${operationId}`]
+    const access = isRecord(path?.post) ? path.post['x-rentnerproxy-access'] : undefined
+    return isRecord(access) && typeof access.permissionKey === 'string'
+        ? access.permissionKey
+        : undefined
+}
+
+/** Serve built UI and a bootstrapped app on loopback for local development and browser tests. */
 export async function startDevHost({
     uiDirectory,
+    fixtures = false,
     executable,
     dataDirectory,
     databaseAdminUrl,
@@ -131,14 +203,20 @@ export async function startDevHost({
     const [browserScript] = build.outputs
     if (!build.success || !browserScript) throw new Error('Could not build the local Platform host')
 
-    const runtime = await startDevRuntime({
-        dataDirectory,
-        ...(executable && { executable }),
-        ...(databaseAdminUrl && { databaseAdminUrl }),
-        ...(hosts && { hosts }),
-        ...(probe && { probe }),
-        ...(databaseName && { databaseName }),
-    })
+    const operations = fixtures ? createFixtureOperations() : undefined
+    if (!fixtures && !dataDirectory) throw new Error('The app runtime needs a data directory')
+    const runtime =
+        fixtures || !dataDirectory
+            ? undefined
+            : await startDevRuntime({
+                  dataDirectory,
+                  ...(executable && { executable }),
+                  ...(databaseAdminUrl && { databaseAdminUrl }),
+                  ...(hosts && { hosts }),
+                  ...(probe && { probe }),
+                  ...(databaseName && { databaseName }),
+              })
+    const generation = runtime?.generation ?? 1
 
     try {
         const server = Bun.serve({
@@ -151,7 +229,7 @@ export async function startDevHost({
                 if (request.headers.get('Host') !== host) return new Response(null, { status: 403 })
                 const { pathname, search } = new URL(request.url)
                 if (search) return new Response(null, { status: 404 })
-                if (pathname === '/dev/v1/call') {
+                if (pathname === '/dev/v1/call' || pathname === '/dev/v1/touch-policy') {
                     if (
                         request.method !== 'POST' ||
                         request.headers.get('Origin') !== origin ||
@@ -161,18 +239,38 @@ export async function startDevHost({
                         return new Response(null, { status: 403 })
                     }
                     const value: unknown = await request.json().catch(() => null)
-                    if (!isRecord(value) || !isRecordId(value.idempotencyKey)) {
+                    if (!isRecord(value)) return new Response(null, { status: 400 })
+                    if (pathname === '/dev/v1/touch-policy') {
+                        if (!operations || !isRecordId(value.hostId)) {
+                            return new Response(null, { status: 404 })
+                        }
+                        return Response.json(
+                            { changed: operations.touchPolicy(value.hostId) },
+                            { headers: securityHeaders },
+                        )
+                    }
+                    const { operationId, payload, idempotencyKey, permissions } = value
+                    if (
+                        !isRecordId(idempotencyKey) ||
+                        !isRecordId(operationId) ||
+                        !isRecord(payload) ||
+                        typeof permissions !== 'string' ||
+                        !Object.hasOwn(permissionVariants, permissions)
+                    ) {
                         return new Response(null, { status: 400 })
                     }
-                    const { operationId, payload, idempotencyKey } = value
-                    if (!isRecordId(operationId) || !isRecord(payload)) {
-                        return new Response(null, { status: 400 })
-                    }
-                    return await call(operationId, payload, idempotencyKey)
+                    const granted = permissionVariants[permissions] ?? []
+                    const key = permissionKey(operationId)
+                    // The platform requires the operation's permission before it calls the app.
+                    const result =
+                        key === undefined || !granted.includes(key)
+                            ? problem(403, 'scopeDenied', 'App UI access is forbidden.')
+                            : await call(operationId, payload, idempotencyKey)
+                    return Response.json(result, { headers: securityHeaders })
                 }
                 if (request.method !== 'GET') return new Response(null, { status: 404 })
                 if (pathname === '/') {
-                    return new Response(hostDocument(runtime.installationId, runtime.generation), {
+                    return new Response(hostDocument(generation, fixtures), {
                         headers: {
                             ...securityHeaders,
                             'Content-Security-Policy': hostPolicy,
@@ -199,14 +297,16 @@ export async function startDevHost({
                 try {
                     await server.stop(true)
                 } finally {
-                    await runtime.stop()
+                    await runtime?.stop()
                 }
             })()
             return stopping
         }
-        return { url: server.url, exited: runtime.exited, stop }
+        // Fixtures have no app process that could exit.
+        const exited = runtime?.exited ?? new Promise<number>(() => undefined)
+        return { url: server.url, exited, stop }
     } catch (error) {
-        await runtime.stop()
+        await runtime?.stop()
         throw error
     }
 
@@ -215,13 +315,26 @@ export async function startDevHost({
         payload: Record<string, unknown>,
         idempotencyKey: string,
     ) {
+        if (operations) {
+            try {
+                const body = operations.call(operation, payload)
+                return isRecord(body) ? { ok: true, payload: body } : appProblem(502)
+            } catch (error) {
+                return appProblem(error instanceof FixtureError ? error.status : 500)
+            }
+        }
         try {
-            const result = await runtime.callOperation(operation, payload, idempotencyKey)
-            const body: unknown = result.ok ? await result.json() : undefined
-            if (isRecord(body)) return Response.json(body, { headers: securityHeaders })
+            const result = await runtime?.callOperation(operation, payload, idempotencyKey)
+            if (!result) return appProblem(503)
+            if (!result.ok) {
+                void result.body?.cancel().catch(() => undefined)
+                return appProblem(result.status)
+            }
+            const body: unknown = await result.json()
+            if (isRecord(body)) return { ok: true, payload: body }
         } catch {
             // The local host does not expose the app socket or its errors to the browser.
         }
-        return new Response(null, { status: 502 })
+        return appProblem(502)
     }
 }

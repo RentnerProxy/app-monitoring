@@ -1,5 +1,7 @@
 import { isGeneration, isRecord, isRecordId } from '@/lib/guards.ts'
 
+import { readProblem, unavailableProblem } from './problem.ts'
+
 interface Binding {
     readonly installId: string
     readonly installationGeneration: number
@@ -142,7 +144,10 @@ export function connectBridge(onContext: (context: Context | undefined) => void)
     }
 
     return {
-        /** Call an app operation through the host and return its JSON result. */
+        /**
+         * Call an app operation through the host and return its JSON result. A refused call
+         * rejects with the host's problem, a call without an answer with an unavailable one.
+         */
         async call(expectedSession: string, operationId: string, payload: Record<string, unknown>) {
             const message = await exchange(
                 expectedSession,
@@ -153,7 +158,10 @@ export function connectBridge(onContext: (context: Context | undefined) => void)
             if (isRecord(result) && result.ok === true && isRecord(result.payload)) {
                 return result.payload
             }
-            throw new Error('App operation unavailable')
+            throw (
+                (isRecord(result) && result.ok === false && readProblem(result.problem)) ||
+                unavailableProblem()
+            )
         },
         /** Ask the host to show one of the dialogs the app declares. */
         async confirm(expectedSession: string, dialogId: string) {

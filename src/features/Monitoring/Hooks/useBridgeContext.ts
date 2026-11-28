@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 
-import { connectBridge, sessionKey, type Context } from '../bridge.ts'
+import { connectBridge, sessionKey, type Context } from '@/lib/bridge/bridge.ts'
+import { resolveLanguage } from '@/lib/Language/translate.ts'
 
 /** Connect to the host, follow its theme, language and route, and keep the session key current. */
 export function useBridgeContext() {
@@ -16,7 +17,7 @@ export function useBridgeContext() {
         }
     }, [])
 
-    const language = /^de(?:-|$)/iu.test(context?.locale ?? '') ? ('de' as const) : ('en' as const)
+    const language = resolveLanguage(context?.locale)
 
     useEffect(() => {
         // The language of the rendered copy, not the host locale, which only formats values.

@@ -16,7 +16,7 @@
     },
     "entrypoint": "bin/app",
     "api": "api/openapi.json",
-    "ui": { "entrypoint": "ui/index.html", "slots": ["navigation"] },
+    "ui": { "entrypoint": "ui/index.html", "slots": ["navigation", "proxyHostTab"] },
     "providers": ["monitoring"],
     "capabilities": [
         { "id": "proxy.hosts.read.v1", "scope": "proxyHosts" },

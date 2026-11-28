@@ -210,7 +210,7 @@ test('The manifest declares the provider, the grants and the permissions the app
         { id: 'host-availability', name: 'Host availability', resource: 'proxyHost' },
     ])
     expect(app.permissions).toEqual(['monitoring-read', 'monitoring-write'])
-    expect(app.ui.slots).toEqual(['navigation'])
+    expect(app.ui.slots).toEqual(['navigation', 'proxyHostTab'])
     expect(openapi['x-rentnerproxy-ui'].routes).toContain('overview')
 })
 

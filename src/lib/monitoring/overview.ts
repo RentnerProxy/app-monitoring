@@ -1,49 +1,7 @@
 import { isRecord } from '@/lib/guards.ts'
 
-export type Availability =
-    | 'healthy'
-    | 'unhealthy'
-    | 'unknown'
-    | 'stale'
-    | 'disabled'
-    | 'host_disabled'
-    | 'domain_removed'
-    | 'not_checked'
-
-export interface OverviewHost {
-    hostId: string
-    hostname: string
-    monitored: boolean
-    availability: Availability
-    lastCheckedAt: string | null
-    lastDurationMs: number | null
-    lastHttpStatus: number | null
-}
-
-export interface OverviewSummary {
-    hosts: number
-    monitored: number
-    healthy: number
-    unhealthy: number
-    unknown: number
-    stale: number
-}
-
-export interface OverviewPage {
-    hosts: OverviewHost[]
-    nextCursor: string | null
-}
-
-const availabilities = new Set<string>([
-    'healthy',
-    'unhealthy',
-    'unknown',
-    'stale',
-    'disabled',
-    'host_disabled',
-    'domain_removed',
-    'not_checked',
-])
+import type { OverviewHost, OverviewPage, OverviewSummary } from './Types/views.types.ts'
+import { isAvailability } from './responses.ts'
 
 const nullableNumber = (value: unknown) => (typeof value === 'number' ? value : null)
 
@@ -86,8 +44,7 @@ export function readOverviewPage(value: unknown): OverviewPage | undefined {
             typeof entry.hostId !== 'string' ||
             typeof entry.hostname !== 'string' ||
             typeof entry.monitored !== 'boolean' ||
-            typeof entry.availability !== 'string' ||
-            !availabilities.has(entry.availability)
+            !isAvailability(entry.availability)
         ) {
             return
         }
@@ -95,7 +52,7 @@ export function readOverviewPage(value: unknown): OverviewPage | undefined {
             hostId: entry.hostId,
             hostname: entry.hostname,
             monitored: entry.monitored,
-            availability: entry.availability as Availability,
+            availability: entry.availability,
             lastCheckedAt: typeof entry.lastCheckedAt === 'string' ? entry.lastCheckedAt : null,
             lastDurationMs: nullableNumber(entry.lastDurationMs),
             lastHttpStatus: nullableNumber(entry.lastHttpStatus),

@@ -69,3 +69,9 @@ test('The manifest requires protocol 1.1.0 for the handoff abort and filtered li
         }),
     ).toThrow()
 })
+
+test('The proxy host tab needs no route of its own', () => {
+    expect(app.ui.slots).toContain('proxyHostTab')
+    // The platform opens every slot on the default route; the fragment names the slot and host.
+    expect(openapi['x-rentnerproxy-ui'].routes).toEqual(['overview'])
+})
