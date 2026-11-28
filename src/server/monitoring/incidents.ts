@@ -20,6 +20,8 @@ export interface OutboxEntry {
     delivered: IncidentState | null
     blocked: 'conflict' | 'host_unavailable' | null
     attempts: number
+    /** How often the open state was asserted again after its first delivery. */
+    reassertions: number
 }
 
 /** The reason of an outage in plain words for the notification. It never contains a link. */
@@ -46,20 +48,45 @@ export function openChange(entry: Pick<OutboxEntry, 'hostId' | 'failureCode'>): 
     }
 }
 
-/** One key per incident and state: a repeated assertion reuses it, a later state has its own. */
-export function idempotencyKey(incidentId: string, state: IncidentState) {
-    return `${incidentId}-${state}`
+/**
+ * One key per incident and state: a repeated delivery reuses it, a later state has its own. Each
+ * assertion again of a lasting outage has a key of its own too: the platform replays the stored
+ * answer of a key it already knows and would never recreate an incident it dropped while
+ * notifications were paused, but a new key for an open state that exists changes nothing.
+ */
+export function idempotencyKey(incidentId: string, state: IncidentState, reassertion = 0) {
+    return reassertion > 0 && state === 'open'
+        ? `${incidentId}-open-r${reassertion}`
+        : `${incidentId}-${state}`
 }
 
 export interface OutboxStore {
     /** Entries that owe the platform a state, oldest first, continued outages before others. */
     due(limit: number, reassertAfterMs: number): Promise<OutboxEntry[]>
-    /** The platform holds this state now. A resolved state is never taken back. */
-    delivered(incidentId: string, state: IncidentState): Promise<void>
-    /** Try again after the delay, with one more failed attempt on record. */
-    postpone(incidentId: string, delayMs: number): Promise<void>
-    /** The platform will not take the open state: stop sending it. */
-    block(incidentId: string, reason: 'conflict' | 'host_unavailable'): Promise<void>
+    /**
+     * The platform holds this state now. A resolved state is never taken back. `reassertion` is
+     * the number of the assertion again that was accepted, if it was one.
+     */
+    delivered(incidentId: string, state: IncidentState, reassertion?: number): Promise<void>
+    /**
+     * Try again after the delay, with one more failed attempt on record, but only while the entry
+     * still has the state the failed attempt saw: an end that became due meanwhile stays due.
+     */
+    postpone(
+        entry: Pick<OutboxEntry, 'incidentId' | 'desired' | 'delivered'>,
+        delayMs: number,
+    ): Promise<void>
+    /**
+     * The platform will not take the open state. A conflict is final. A removed host is checked
+     * again after the delay: the grant may cover it once more.
+     */
+    block(
+        incidentId: string,
+        reason: 'conflict' | 'host_unavailable',
+        delayMs?: number,
+    ): Promise<void>
+    /** The host is listed again: send the open state after all. */
+    unblock(incidentId: string): Promise<void>
     /** Whether no listing of the grant contains the host: it was removed, or the grant ended. */
     hostGone(hostId: string): Promise<boolean>
     /** When the next entry is due, as epoch milliseconds. */
@@ -75,13 +102,13 @@ export function createOutboxStore(sql: SQL): OutboxStore {
         async due(limit, reassertAfterMs) {
             const rows = await sql`
                 SELECT incident_id, host_id, failure_code, continuation, desired, delivered,
-                    blocked, attempts
+                    blocked, attempts, reassertions
                 FROM app.incident_outbox
-                WHERE (delivered IS DISTINCT FROM desired
-                        AND next_attempt_at <= clock_timestamp())
-                    OR (desired = 'open' AND delivered = 'open' AND blocked IS NULL
-                        AND asserted_at <= clock_timestamp()
-                            - ${reassertAfterMs} * interval '1 millisecond')
+                WHERE next_attempt_at <= clock_timestamp()
+                    AND (delivered IS DISTINCT FROM desired
+                        OR (desired = 'open' AND delivered = 'open' AND blocked IS NULL
+                            AND asserted_at <= clock_timestamp()
+                                - ${reassertAfterMs} * interval '1 millisecond'))
                 ORDER BY continuation DESC, created_at, incident_id
                 LIMIT ${limit}`
             return (rows as Record<string, unknown>[]).map((row): OutboxEntry => ({
@@ -93,33 +120,46 @@ export function createOutboxStore(sql: SQL): OutboxStore {
                 delivered: (row.delivered as IncidentState | null) ?? null,
                 blocked: (row.blocked as OutboxEntry['blocked']) ?? null,
                 attempts: Number(row.attempts),
+                reassertions: Number(row.reassertions),
             }))
         },
 
-        async delivered(incidentId, state) {
+        async delivered(incidentId, state, reassertion = 0) {
             await sql`
                 UPDATE app.incident_outbox
                 SET delivered = ${state}, attempts = 0, asserted_at = clock_timestamp(),
+                    reassertions = greatest(reassertions, ${reassertion}),
                     updated_at = clock_timestamp()
                 WHERE incident_id = ${incidentId}::uuid AND delivered IS DISTINCT FROM 'resolved'`
         },
 
-        async postpone(incidentId, delayMs) {
+        async postpone({ incidentId, desired, delivered }, delayMs) {
             await sql`
                 UPDATE app.incident_outbox
                 SET attempts = attempts + 1, updated_at = clock_timestamp(),
                     next_attempt_at = clock_timestamp() + ${Math.round(delayMs)} * interval '1 millisecond'
-                WHERE incident_id = ${incidentId}::uuid`
+                WHERE incident_id = ${incidentId}::uuid AND desired = ${desired}
+                    AND delivered IS NOT DISTINCT FROM ${delivered}::text`
         },
 
-        async block(incidentId, reason) {
+        async block(incidentId, reason, delayMs = 0) {
             // A conflict means that the platform holds the key open for another host or category:
             // it counts as delivered, so that the end is still sent and closes that incident.
             await sql`
                 UPDATE app.incident_outbox
                 SET blocked = ${reason}, attempts = 0, updated_at = clock_timestamp(),
+                    next_attempt_at = clock_timestamp()
+                        + ${Math.round(delayMs)} * interval '1 millisecond',
                     delivered = CASE WHEN ${reason} = 'conflict' THEN 'open' ELSE delivered END
                 WHERE incident_id = ${incidentId}::uuid AND delivered IS DISTINCT FROM 'resolved'`
+        },
+
+        async unblock(incidentId) {
+            await sql`
+                UPDATE app.incident_outbox
+                SET blocked = NULL, attempts = 0, next_attempt_at = clock_timestamp(),
+                    updated_at = clock_timestamp()
+                WHERE incident_id = ${incidentId}::uuid AND blocked = 'host_unavailable'`
         },
 
         async hostGone(hostId) {
@@ -152,8 +192,12 @@ export function createOutboxStore(sql: SQL): OutboxStore {
 
 export const publisherLimits = {
     batchSize: 50,
-    /** An open outage is asserted again this often: the platform keeps none while it pauses notifications. */
-    reassertMs: 300_000,
+    /**
+     * An open outage is asserted again this often, because the platform keeps none while it pauses
+     * notifications. Each assertion again stores a record at the platform, whose limit is 10,000
+     * messages for 30 days, so it is spaced out.
+     */
+    reassertMs: 3_600_000,
     idleWaitMs: 2_000,
     retryMinMs: 2_000,
     retryMaxMs: 300_000,
@@ -216,23 +260,38 @@ export function createIncidentPublisher(deps: PublisherDeps) {
     /** Send what one entry owes. Returns false when the process has to stop. */
     async function deliver(entry: OutboxEntry): Promise<boolean> {
         if (entry.blocked === 'host_unavailable') {
-            // The host is gone: nothing can be told, and nothing can observe it recover.
-            await store.delivered(entry.incidentId, entry.desired)
-            return true
+            if (entry.desired === 'resolved') {
+                // Nothing was told and nothing can observe the host recover: nothing to end.
+                await store.delivered(entry.incidentId, entry.desired)
+                return true
+            }
+            // A host that is not listed may only be out of the grant for now: look again later,
+            // and send the outage once the host is listed.
+            if (await store.hostGone(entry.hostId)) {
+                await store.block(entry.incidentId, 'host_unavailable', limits.hostPendingMs)
+                return true
+            }
+            await store.unblock(entry.incidentId)
+            entry = { ...entry, blocked: null }
         }
+        // What the failed attempt saw: a state that changed meanwhile keeps its own deadline.
+        let seen: Pick<OutboxEntry, 'incidentId' | 'desired' | 'delivered'> = entry
         for (const state of plan(entry)) {
             const change: IncidentChange =
                 state === 'open' ? openChange(entry) : { status: 'resolved' }
+            const reassertion =
+                state === 'open' && entry.delivered === 'open' ? entry.reassertions + 1 : 0
             try {
                 // oxlint-disable-next-line no-await-in-loop -- The states of one outage go in order.
                 await ports.setIncident(
                     entry.incidentId,
-                    idempotencyKey(entry.incidentId, state),
+                    idempotencyKey(entry.incidentId, state, reassertion),
                     change,
                     signal,
                 )
                 // oxlint-disable-next-line no-await-in-loop -- Recorded before the next state.
-                await store.delivered(entry.incidentId, state)
+                await store.delivered(entry.incidentId, state, reassertion)
+                seen = { ...seen, delivered: state }
             } catch (error) {
                 if (signal.aborted) return false
                 if (error instanceof PlatformApiError) {
@@ -264,18 +323,22 @@ export function createIncidentPublisher(deps: PublisherDeps) {
                         if (await store.hostGone(entry.hostId)) {
                             log('incident.hostRemoved')
                             // oxlint-disable-next-line no-await-in-loop -- The block ends this entry.
-                            await store.block(entry.incidentId, 'host_unavailable')
+                            await store.block(
+                                entry.incidentId,
+                                'host_unavailable',
+                                limits.hostPendingMs,
+                            )
                             return true
                         }
                         // oxlint-disable-next-line no-await-in-loop -- The answer ends this entry.
-                        await store.postpone(entry.incidentId, limits.hostPendingMs)
+                        await store.postpone(seen, limits.hostPendingMs)
                         return true
                     }
                 }
                 const pauseMs = retryDelay(entry.attempts)
                 log('incident.failed', { reason: describe(error), pauseMs })
                 // oxlint-disable-next-line no-await-in-loop -- The failure ends this entry.
-                await store.postpone(entry.incidentId, pauseMs)
+                await store.postpone(seen, pauseMs)
                 return true
             }
         }

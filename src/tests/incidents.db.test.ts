@@ -57,6 +57,14 @@ async function listHosts(sql: SQL, hostIds = ['host-app', 'host-down', 'host-slo
     await createHostStore(sql).upsertHosts(hostIds.map(listed), new Date())
 }
 
+/** The listing no longer contains the host the exported outage belongs to. */
+async function dropGoneHost(sql: SQL) {
+    const hosts = createHostStore(sql)
+    await hosts.upsertHosts([listed('host-gone')], new Date(Date.now() - 60_000))
+    await hosts.upsertHosts(['host-app', 'host-down', 'host-slow'].map(listed), new Date())
+    await hosts.markMissing(new Date(Date.now() - 1_000))
+}
+
 /** One check of every policy that is due, recorded with the outcome. */
 async function check(sql: SQL, outcome: Outcome, count = 1) {
     const checks = createCheckStore(sql)
@@ -397,14 +405,7 @@ linuxDatabaseTest(
             async (harness) => {
                 const { sql, state } = harness
                 await commit(harness)
-                // The listing no longer contains the host the exported outage belongs to.
-                const hosts = createHostStore(sql)
-                await hosts.upsertHosts([listed('host-gone')], new Date(Date.now() - 60_000))
-                await hosts.upsertHosts(
-                    ['host-app', 'host-down', 'host-slow'].map(listed),
-                    new Date(),
-                )
-                await hosts.markMissing(new Date(Date.now() - 1_000))
+                await dropGoneHost(sql)
                 const run = publisher(harness)
                 await run.instance.pass()
 
@@ -416,15 +417,50 @@ linuxDatabaseTest(
                         states(rows.filter((row) => row.incident_id === ids.goneOutage)),
                     )
                 expect(await gone()).toEqual([['open', null, 'host_unavailable']])
-                // Nothing more is sent for it, also when it would end later.
+                // Nothing more is sent while the host stays out, but it is looked at again.
                 const calls = setIncidentCalls(harness)
+                await Bun.sleep(5)
                 await run.instance.pass()
                 expect(setIncidentCalls(harness)).toBe(calls)
-                expect(await gone()).toEqual([['open', 'open', 'host_unavailable']])
+                expect(await gone()).toEqual([['open', null, 'host_unavailable']])
+                // An end that comes later has nothing to end at the platform.
                 await sql`UPDATE app.host_check_incidents SET closed_reason = 'monitoring_disabled', closed_at = now(), recovery_started_at = NULL WHERE id = ${ids.goneOutage}::uuid`
                 await run.instance.pass()
                 expect(setIncidentCalls(harness)).toBe(calls)
                 expect(state.incidents.has(ids.goneOutage)).toBe(false)
+                expect(await gone()).toEqual([['resolved', 'resolved', 'host_unavailable']])
+            },
+        )
+    },
+    30_000,
+)
+
+linuxDatabaseTest(
+    'An outage whose host was out of the listing is continued once the host is listed again',
+    async () => {
+        await withHandoffHarness(
+            { handoff: { parts: exportParts({ goneHost: true }) } },
+            async (harness) => {
+                const { sql, core, state } = harness
+                await commit(harness)
+                await dropGoneHost(sql)
+                const run = publisher(harness)
+                await run.instance.pass()
+                expect(state.incidents.has(ids.goneOutage)).toBe(false)
+
+                // The grant covers the host again, with no change of the outage itself.
+                core.setHost({ id: 'host-gone', hostname: 'gone.example.net' })
+                await createHostStore(sql).upsertHosts([listed('host-gone')], new Date())
+                await Bun.sleep(5)
+                await run.instance.pass()
+                expect(events(harness)).toEqual([
+                    ['continued', ids.openOutage],
+                    ['continued', ids.goneOutage],
+                ])
+                const rows = await entries(sql)
+                expect(states(rows.filter((row) => row.incident_id === ids.goneOutage))).toEqual([
+                    ['open', 'open', null],
+                ])
             },
         )
     },
@@ -548,6 +584,113 @@ linuxDatabaseTest(
                 await run.instance.stop()
             }
             expect(platformHosts).toHaveLength(3)
+        })
+    },
+    30_000,
+)
+
+linuxDatabaseTest(
+    'An assertion again that fails waits for its retry deadline like a first delivery',
+    async () => {
+        await withHandoffHarness({}, async (harness) => {
+            const { sql, core } = harness
+            await commit(harness)
+            await listHosts(sql)
+            await seedPolicy(sql, 'host-app')
+            await check(sql, unhealthy, 2)
+            const slow = { reassertMs: 1, retryMinMs: 600_000, retryMaxMs: 600_000 }
+            await publisher(harness, harness.ports, slow).instance.pass()
+            expect(setIncidentCalls(harness)).toBe(1)
+
+            await Bun.sleep(5)
+            core.failOperation('setIncident', { status: 500 })
+            const run = publisher(harness, harness.ports, slow)
+            await run.instance.pass()
+            expect(setIncidentCalls(harness)).toBe(2)
+            expect(run.logged).toContain('incident.failed')
+            // Due for an assertion again by its age, but not before the deadline the failure set.
+            await run.instance.pass()
+            await run.instance.pass()
+            expect(setIncidentCalls(harness)).toBe(2)
+        })
+    },
+    30_000,
+)
+
+linuxDatabaseTest(
+    'An assertion again has a key of its own and recreates an incident the platform dropped',
+    async () => {
+        await withHandoffHarness({}, async (harness) => {
+            const { sql, core, state } = harness
+            await commit(harness)
+            await listHosts(sql)
+            await seedPolicy(sql, 'host-app')
+            await check(sql, unhealthy, 2)
+            const [outage] = await sql`SELECT id FROM app.host_check_incidents`
+            const key = String(outage?.id)
+            const again = { reassertMs: 1 }
+            await publisher(harness).instance.pass()
+            expect(events(harness)).toEqual([['opened', key]])
+
+            // While nothing is dropped, an assertion again changes nothing and notifies nobody.
+            await Bun.sleep(5)
+            await publisher(harness, harness.ports, again).instance.pass()
+            expect(events(harness)).toEqual([['opened', key]])
+            expect(setIncidentCalls(harness)).toBe(2)
+            expect(state.receipts.has(`setIncident:${key}-open-r1`)).toBe(true)
+
+            // The platform pauses notifications after a restore and keeps no incident. Its stored
+            // answer for the first key must not hide that: the next assertion has a new key.
+            core.setNotificationsPaused(true)
+            expect(state.incidents.size).toBe(0)
+            core.setNotificationsPaused(false)
+            await Bun.sleep(5)
+            await publisher(harness, harness.ports, again).instance.pass()
+            expect(events(harness)).toEqual([
+                ['opened', key],
+                ['opened', key],
+            ])
+            expect(state.incidents.get(key)?.status).toBe('open')
+            const [row] = await sql`SELECT reassertions FROM app.incident_outbox`
+            expect(row?.reassertions).toBe(2)
+
+            // The end is announced once, under its own key.
+            await check(sql, healthy, 2)
+            await publisher(harness).instance.pass()
+            expect(events(harness).at(-1)).toEqual(['resolved', key])
+            expect(setIncidentCalls(harness)).toBe(4)
+        })
+    },
+    30_000,
+)
+
+linuxDatabaseTest(
+    'A failed open assertion does not postpone an end that became due meanwhile',
+    async () => {
+        await withHandoffHarness({}, async (harness) => {
+            const { sql } = harness
+            await commit(harness)
+            await listHosts(sql)
+            await seedPolicy(sql, 'host-app')
+            await check(sql, unhealthy, 2)
+            // The outage ends while the platform still fails the request that asserts it open.
+            const failing: PlatformPorts = {
+                ...harness.ports,
+                async setIncident() {
+                    await check(sql, healthy, 2)
+                    throw new Error('The platform is unavailable')
+                },
+            }
+            const slow = { retryMinMs: 600_000, retryMaxMs: 600_000 }
+            await publisher(harness, failing, slow).instance.pass()
+            const [row] = await sql`
+                SELECT desired, next_attempt_at <= clock_timestamp() AS due
+                FROM app.incident_outbox`
+            expect(row).toMatchObject({ desired: 'resolved', due: true })
+
+            // The next pass announces the outage and its end, without waiting for the failure's delay.
+            await publisher(harness, harness.ports, slow).instance.pass()
+            expect(events(harness).map(([event]) => event)).toEqual(['opened', 'resolved'])
         })
     },
     30_000,

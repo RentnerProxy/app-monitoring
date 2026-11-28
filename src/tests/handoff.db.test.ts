@@ -302,6 +302,31 @@ linuxDatabaseTest(
 )
 
 linuxDatabaseTest(
+    'A retry that finds the commit already recorded starts the work as well',
+    async () => {
+        await withHandoffHarness({ handoff: { parts: exportParts() } }, async (harness) => {
+            const { sql } = harness
+            const first = newHandoff(harness)
+            await first.handoff.prepare()
+            expect(await first.handoff.step()).toBe('committed')
+            // The thaw failed after the record was written: the flag is still set on the retry.
+            await sql`INSERT INTO app.app_state (key, value) VALUES ('engine.frozen', 'true'::jsonb)`
+            let activated = 0
+            const retry = createHandoff({
+                sql,
+                ports: harness.ports,
+                delays: quick,
+                onCommitted: () => (activated += 1),
+            })
+            expect(await retry.step()).toBe('committed')
+            expect(activated).toBe(1)
+            expect(await isFrozen(sql)).toBe(false)
+        })
+    },
+    30_000,
+)
+
+linuxDatabaseTest(
     'A replaced export discards the earlier import and imports the new one, never both',
     async () => {
         await withHandoffHarness({ handoff: { parts: exportParts() } }, async (harness) => {

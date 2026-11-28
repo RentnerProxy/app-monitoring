@@ -53,6 +53,7 @@ export function createMonitoringService({ sql, platform, log }: ServiceOptions) 
         },
         ...(log && { log }),
     })
+    let stopped = false
     const services: AppServices = {
         operation: (id, input, signal) =>
             runOperation(id, input, {
@@ -82,12 +83,17 @@ export function createMonitoringService({ sql, platform, log }: ServiceOptions) 
         /** Hold the engine back unless the app owns monitoring. Call before serving requests. */
         prepare: () => handoff.prepare(),
         async start() {
+            if (stopped) return
             scheduler.start()
-            if (await handoff.committed()) publisher.start()
+            const committed = await handoff.committed()
+            // A drain that began while the database was read starts no worker.
+            if (stopped) return
+            if (committed) publisher.start()
             handoff.start()
         },
         /** Stop all work; the scheduler gives its leases back first. */
         async stop() {
+            stopped = true
             await scheduler.stop().catch(() => undefined)
             await handoff.stop().catch(() => undefined)
             await publisher.stop().catch(() => undefined)

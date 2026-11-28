@@ -55,7 +55,6 @@ async function start(): Promise<void> {
     } finally {
         process.umask(previousMask)
     }
-    await service?.start()
 
     let stopping: Promise<void> | undefined
     const stop = () => {
@@ -67,8 +66,10 @@ async function start(): Promise<void> {
         })().finally(() => process.exit(0))
         return stopping
     }
+    // Drain from the first moment the socket answers: the workers start only after this.
     process.once('SIGTERM', stop)
     process.once('SIGINT', stop)
+    await service?.start()
 }
 
 await start().catch((error: unknown) => {

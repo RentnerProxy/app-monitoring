@@ -170,6 +170,8 @@ export function createHandoff(deps: HandoffDeps) {
         const record = await readHandoffRecord(sql)
         if (record?.phase === 'committed') {
             await prepare()
+            // A retry after a failed thaw is the first to see the commit: start the work as well.
+            deps.onCommitted?.()
             return 'committed'
         }
         let status = await ports.getHandoff(signal)
