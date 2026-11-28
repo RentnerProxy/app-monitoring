@@ -8,7 +8,7 @@ import {
     supportedVersions,
 } from '../server/bootstrap.ts'
 
-const negotiated = { appProtocol: '1.1.0', platformApi: '1.1.0', uiBridge: '1.1.0' }
+const negotiated = { appProtocol: '1.1.0', platformApi: '1.1.0', uiBridge: '1.2.0' }
 
 function descriptor(versions: Record<string, string> = negotiated) {
     return {
@@ -42,6 +42,8 @@ test('The bootstrap rejects 1.0.0 and every version that is not the negotiated o
         { ...negotiated, appProtocol: '1.0.0' },
         { ...negotiated, platformApi: '1.0.0' },
         { ...negotiated, uiBridge: '1.0.0' },
+        // UI bridge 1.1.0 sends no permission keys.
+        { ...negotiated, uiBridge: '1.1.0' },
         // A newer version of major 1 is valid for the document but not what the app negotiated.
         { ...negotiated, appProtocol: '1.2.0' },
         { appProtocol: '1.1.0', platformApi: '1.1.0' },

@@ -146,6 +146,7 @@
         "domainInvalid": "Wähle eine konkrete Domain dieses Hosts.",
         "readOnly": "Du kannst diese Einstellungen ansehen, aber nicht ändern.",
         "writeDenied": "Du darfst die Monitoring-Einstellungen nicht ändern.",
+        "writeRevoked": "Deine Berechtigung, die Monitoring-Einstellungen zu ändern, wurde entzogen. Deine ungespeicherten Änderungen wurden verworfen.",
         "hostNotFound": "Die App kennt diesen Proxy-Host nicht. Möglicherweise wurde er entfernt.",
         "missingHost": "Diesem Tab wurde kein gültiger Proxy-Host übergeben.",
         "rateLimited": "Zu viele gleichzeitige Anfragen. Versuche es gleich erneut.",

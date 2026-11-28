@@ -146,6 +146,7 @@
         "domainInvalid": "Scegli un dominio esatto di questo host.",
         "readOnly": "Puoi visualizzare queste impostazioni, ma non modificarle.",
         "writeDenied": "Non hai l’autorizzazione per modificare le impostazioni di monitoraggio.",
+        "writeRevoked": "La tua autorizzazione a modificare le impostazioni di monitoraggio è stata revocata. Le modifiche non salvate sono state scartate.",
         "hostNotFound": "L’app non conosce questo host proxy. Potrebbe essere stato rimosso.",
         "missingHost": "A questa scheda non è stato passato un host proxy valido.",
         "rateLimited": "Troppe richieste contemporanee. Riprova tra un momento.",

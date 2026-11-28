@@ -17,7 +17,7 @@ const { overviewPageLimit, overviewMaxPages, overviewRefreshMs } = MONITORING_UI
  * filters each page per user, so the summary counts only what arrived.
  */
 export function useHostListLogic(): HostListLogicResult {
-    const { session, ready, call, t } = useMonitoringContext()
+    const { session, ready, call, t, canRead } = useMonitoringContext()
     const query = useQuery({
         queryKey: ['overview', session],
         queryFn: async () => {
@@ -50,13 +50,14 @@ export function useHostListLogic(): HostListLogicResult {
             // More pages than the page limit: show what was read.
             return hosts
         },
-        enabled: ready && session !== undefined,
+        // Without monitoring-read the platform would refuse every page: no read at all.
+        enabled: ready && session !== undefined && canRead,
         // A denied read stops polling until a new session starts the query again.
         refetchInterval: (current) =>
             isAccessDenied(current.state.error) ? false : overviewRefreshMs,
         refetchOnWindowFocus: (current) => !isAccessDenied(current.state.error),
     })
-    const denied = isAccessDenied(query.error)
+    const denied = !canRead || isAccessDenied(query.error)
     const failing = query.isError && !denied
     const announceFailure = useEffectEvent(() => {
         const feedback = problemFeedback(query.error, 'load')
@@ -68,22 +69,22 @@ export function useHostListLogic(): HostListLogicResult {
 
     const hosts = denied ? [] : (query.data ?? [])
     const totals = query.data && !denied ? summarize(query.data) : undefined
-    const loading = ready && query.isPending
+    const loading = ready && !denied && query.isPending
     return {
         state: {
             title: t('hostMonitoring.action'),
             summary: totals ? t('monitoring.summary', { ...totals }) : undefined,
-            status: !ready
-                ? t('monitoring.waiting')
-                : denied
-                  ? t('hostMonitoring.permissionDenied')
+            status: denied
+                ? t('hostMonitoring.permissionDenied')
+                : !ready
+                  ? t('monitoring.waiting')
                   : loading
                     ? t('monitoring.hostsLoading')
                     : query.isError && !query.data
                       ? t('monitoring.hostsLoadError')
                       : '',
             hosts,
-            empty: ready && !loading && !query.isError && hosts.length === 0,
+            empty: ready && !denied && !loading && !query.isError && hosts.length === 0,
         },
     }
 }

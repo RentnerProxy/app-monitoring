@@ -146,6 +146,7 @@
         "domainInvalid": "Choisissez un domaine exact de cet hôte.",
         "readOnly": "Vous pouvez consulter ces paramètres, mais pas les modifier.",
         "writeDenied": "Vous n’avez pas l’autorisation de modifier les paramètres de surveillance.",
+        "writeRevoked": "Votre autorisation de modifier les paramètres de surveillance a été retirée. Vos modifications non enregistrées ont été abandonnées.",
         "hostNotFound": "L’application ne connaît pas cet hôte proxy. Il a peut-être été supprimé.",
         "missingHost": "Aucun hôte proxy valide n’a été transmis à cet onglet.",
         "rateLimited": "Trop de requêtes simultanées. Réessayez dans un instant.",

@@ -146,6 +146,7 @@
         "domainInvalid": "Escolha um domínio exato deste host.",
         "readOnly": "Pode ver estas definições, mas não as pode alterar.",
         "writeDenied": "Não tem permissão para alterar as definições de monitorização.",
+        "writeRevoked": "A sua permissão para alterar as definições de monitorização foi retirada. As alterações não guardadas foram descartadas.",
         "hostNotFound": "A app não conhece este host proxy. Pode ter sido removido.",
         "missingHost": "Este separador não recebeu um host proxy válido.",
         "rateLimited": "Demasiados pedidos em simultâneo. Tente novamente dentro de momentos.",

@@ -146,6 +146,7 @@
         "domainInvalid": "Elige un dominio exacto de este host.",
         "readOnly": "Puedes ver esta configuración, pero no modificarla.",
         "writeDenied": "No tienes permiso para cambiar la configuración de monitorización.",
+        "writeRevoked": "Se ha retirado tu permiso para cambiar la configuración de monitorización. Se han descartado tus cambios sin guardar.",
         "hostNotFound": "La app no conoce este host proxy. Puede que se haya eliminado.",
         "missingHost": "Esta pestaña no ha recibido un host proxy válido.",
         "rateLimited": "Demasiadas solicitudes a la vez. Vuelve a intentarlo en un momento.",

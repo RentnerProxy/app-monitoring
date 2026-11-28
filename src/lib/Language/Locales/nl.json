@@ -146,6 +146,7 @@
         "domainInvalid": "Kies een exact domein van deze host.",
         "readOnly": "Je kunt deze instellingen bekijken, maar niet wijzigen.",
         "writeDenied": "Je hebt geen toestemming om de bewakingsinstellingen te wijzigen.",
+        "writeRevoked": "Je toestemming om de bewakingsinstellingen te wijzigen is ingetrokken. Je niet-opgeslagen wijzigingen zijn verworpen.",
         "hostNotFound": "De app kent deze proxyhost niet. Mogelijk is hij verwijderd.",
         "missingHost": "Aan dit tabblad is geen geldige proxyhost doorgegeven.",
         "rateLimited": "Te veel gelijktijdige verzoeken. Probeer het zo opnieuw.",
