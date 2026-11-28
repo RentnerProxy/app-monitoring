@@ -1,7 +1,11 @@
 import { expect, test } from 'bun:test'
 import { join } from 'node:path'
 
-import { parseAppManifest } from '@rentnerproxy/app-contracts'
+import {
+    currentProtocolVersion,
+    negotiateVersions,
+    parseAppManifest,
+} from '@rentnerproxy/app-contracts'
 
 import openapi from '../../api/openapi.json'
 import app from '../../app.config.json'
@@ -36,4 +40,32 @@ test('Every operation uses a declared permission key and the UI declares its rou
 
 test('The API document carries the version of the app', () => {
     expect(openapi.info.version).toBe(app.version)
+})
+
+test('The manifest requires protocol 1.1.0 for the handoff abort and filtered list results', () => {
+    for (const range of [
+        app.requires.platformApi,
+        app.requires.appProtocol,
+        app.requires.uiBridge,
+    ]) {
+        expect(Bun.semver.satisfies('1.0.0', range)).toBe(false)
+        expect(Bun.semver.satisfies('1.1.0', range)).toBe(true)
+        expect(Bun.semver.satisfies('2.0.0', range)).toBe(false)
+    }
+    // The platform hands each app the lower bound of its ranges: 1.1.0, never 1.0.0.
+    expect(
+        negotiateVersions(app.requires, {
+            platformApi: currentProtocolVersion,
+            appProtocol: currentProtocolVersion,
+            uiBridge: currentProtocolVersion,
+        }),
+    ).toEqual({ platformApi: '1.1.0', appProtocol: '1.1.0', uiBridge: '1.1.0' })
+    // A platform that still implements 1.0.0 cannot run the app.
+    expect(() =>
+        negotiateVersions(app.requires, {
+            platformApi: '1.0.0',
+            appProtocol: '1.0.0',
+            uiBridge: '1.0.0',
+        }),
+    ).toThrow()
 })

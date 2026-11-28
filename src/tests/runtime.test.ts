@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import app from '../../app.config.json'
-import { startDevRuntime } from '../../scripts/dev/runtime.ts'
+import { negotiatedVersions, startDevRuntime } from '../../scripts/dev/runtime.ts'
 
 test.skipIf(process.platform !== 'linux')(
     'Monitoring uses scoped v1 IPC and restarts cleanly',
@@ -27,7 +27,7 @@ test.skipIf(process.platform !== 'linux')(
                     installationId: first.installationId,
                     generation: first.generation,
                     runtimeProfile: app.requires.runtimeProfile,
-                    versions: { appProtocol: '1.0.0', platformApi: '1.0.0', uiBridge: '1.0.0' },
+                    versions: { appProtocol: '1.1.0', platformApi: '1.1.0', uiBridge: '1.1.0' },
                     capabilities: app.capabilities,
                 })
                 const deniedContext = await first.fetchCore({ credential: 'a'.repeat(43) })
@@ -44,7 +44,7 @@ test.skipIf(process.platform !== 'linux')(
                 expect(ready.status).toBe(200)
                 expect(await ready.json()).toStrictEqual({
                     ready: true,
-                    protocolVersion: '1.0.0',
+                    protocolVersion: '1.1.0',
                     dataVersion: app.data.targetVersion,
                     providers: [{ id: 'monitoring', profile: 'monitoring', version: '1.0.0' }],
                 })
@@ -94,4 +94,34 @@ test.skipIf(process.platform !== 'linux')(
         }
     },
     15_000,
+)
+
+test.skipIf(process.platform !== 'linux')(
+    'The backend refuses a bootstrap that tells it a protocol version it did not negotiate',
+    async () => {
+        const dataDirectory = await mkdtemp(join(tmpdir(), 'monitoring-runtime-test-'))
+        const executable = process.env.MONITORING_APP_EXECUTABLE
+        const options = { dataDirectory, ...(executable && { executable }) }
+        try {
+            const old = { appProtocol: '1.0.0', platformApi: '1.0.0', uiBridge: '1.0.0' }
+            await expect(startDevRuntime({ ...options, versions: old })).rejects.toThrow(
+                'Monitoring app exited before readiness',
+            )
+            const mixed = { ...negotiatedVersions, platformApi: '1.0.0' }
+            await expect(startDevRuntime({ ...options, versions: mixed })).rejects.toThrow(
+                'Monitoring app exited before readiness',
+            )
+            // The negotiated versions are accepted, and readiness reports exactly 1.1.0.
+            const runtime = await startDevRuntime(options)
+            try {
+                const ready = await (await runtime.fetchApp('ready')).json()
+                expect(ready).toMatchObject({ protocolVersion: '1.1.0' })
+            } finally {
+                await runtime.stop()
+            }
+        } finally {
+            await rm(dataDirectory, { recursive: true, force: true })
+        }
+    },
+    30_000,
 )

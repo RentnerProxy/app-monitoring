@@ -2,7 +2,11 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 
-import { parseProtocolDocument } from '@rentnerproxy/app-contracts'
+import {
+    currentProtocolVersion,
+    negotiateVersions,
+    parseProtocolDocument,
+} from '@rentnerproxy/app-contracts'
 
 import appConfig from '../../app.config.json'
 import { isRecord } from '../../src/lib/guards.ts'
@@ -15,7 +19,15 @@ import {
 } from './platform-state.ts'
 
 const timeoutMs = 5_000
-const versions = { appProtocol: '1.0.0', platformApi: '1.0.0', uiBridge: '1.0.0' }
+/**
+ * The versions the stub platform tells the app: negotiated from the manifest like the platform
+ * does, so the lower bounds of its ranges, offered by a platform at the current protocol.
+ */
+export const negotiatedVersions = negotiateVersions(appConfig.requires, {
+    platformApi: currentProtocolVersion,
+    appProtocol: currentProtocolVersion,
+    uiBridge: currentProtocolVersion,
+})
 
 interface RuntimeOptions {
     dataDirectory: string
@@ -34,6 +46,8 @@ interface RuntimeOptions {
     state?: DevPlatformState
     /** The database name for the provisioned roles and database. Defaults to dev. */
     databaseName?: string
+    /** Tell the app other versions than the negotiated ones, to prove that it refuses them. */
+    versions?: typeof negotiatedVersions
 }
 
 interface Scope {
@@ -53,6 +67,7 @@ export async function startDevRuntime({
     handoff,
     state,
     databaseName = 'dev',
+    versions = negotiatedVersions,
 }: RuntimeOptions) {
     if (process.platform !== 'linux') {
         throw new Error(
