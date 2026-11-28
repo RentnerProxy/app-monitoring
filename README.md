@@ -19,7 +19,7 @@ Official RentnerProxy app that watches the availability of proxy host upstreams,
 
 Built-in monitoring runs in the platform until the app owns it, so the engine stays frozen from the first start. The app inspects the handoff, begins it, reads every part of the `rentnerproxy.monitoring` version 1 export, validates it (format, column order, part order, types, bounds and the counts of the end part) and imports policies, observations and incidents 1:1 in one database transaction. Only then does it commit at the platform, record the ownership and thaw the engine. A crash at any point resumes without duplicating a row, and an invalid export is recorded as failed, imports nothing and is never committed: the platform keeps built-in monitoring paused until the installation is removed, as the App API has no abort of its own.
 
-After the commit the app asserts its outages through `SetIncident` in the `host-availability` category. An exported open outage continues under its exported ID and ends with the engine's own next observation. Every other outage is opened and resolved under an idempotency key derived from the incident and the state, so restarts, retries and a second process notify nobody twice.
+After the commit the app asserts its outages through `SetIncident` in the `host-availability` category. An exported open outage continues under its exported ID and ends when the engine's own observations meet the policy's recovery threshold, like any other outage. Every other outage is opened and resolved under an idempotency key derived from the incident and the state, so restarts, retries and a second process notify nobody twice.
 
 ## Run locally
 
