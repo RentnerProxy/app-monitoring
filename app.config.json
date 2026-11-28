@@ -1,0 +1,40 @@
+{
+    "formatVersion": 1,
+    "id": "rentnerproxy.monitoring",
+    "version": "0.1.0",
+    "display": {
+        "name": "Monitoring",
+        "summary": "Watch the availability of your proxy hosts and record outages.",
+        "license": "MIT"
+    },
+    "requires": {
+        "runtimeProfile": "rentnerproxy-linux-v1",
+        "platformApi": ">=1.0.0 <2.0.0",
+        "appProtocol": ">=1.0.0 <2.0.0",
+        "uiBridge": ">=1.0.0 <2.0.0",
+        "engineCapabilities": []
+    },
+    "entrypoint": "bin/app",
+    "api": "api/openapi.json",
+    "ui": { "entrypoint": "ui/index.html", "slots": ["navigation"] },
+    "providers": ["monitoring"],
+    "capabilities": [
+        { "id": "proxy.hosts.read.v1", "scope": "proxyHosts" },
+        { "id": "diagnostics.upstream.probe.v2", "scope": "proxyHosts" }
+    ],
+    "permissions": ["monitoring-read", "monitoring-write"],
+    "data": {
+        "targetVersion": 1,
+        "readVersions": [1],
+        "writeVersions": [1],
+        "migrations": [
+            { "fromVersion": 0, "toVersion": 1, "path": "migrations/0001-monitoring.sql" }
+        ]
+    },
+    "resources": {
+        "startupTimeoutMs": 10000,
+        "drainTimeoutMs": 2000,
+        "memoryMiB": 192,
+        "processLimit": 64
+    }
+}

@@ -1,0 +1,768 @@
+{
+    "openapi": "3.1.0",
+    "info": {
+        "title": "Monitoring",
+        "version": "0.1.0"
+    },
+    "security": [
+        {
+            "AppCredential": []
+        }
+    ],
+    "x-rentnerproxy-ui": {
+        "routes": ["overview"],
+        "dialogs": [],
+        "events": []
+    },
+    "paths": {
+        "/app/v1/api/get-overview": {
+            "post": {
+                "operationId": "get-overview",
+                "summary": "List the known proxy hosts with their monitoring state, one page at a time. The platform shows each user only the hosts the user may see.",
+                "x-rentnerproxy-access": {
+                    "permissionKey": "monitoring-read",
+                    "results": {
+                        "capability": {
+                            "id": "proxy.hosts.read.v1",
+                            "scope": "proxyHosts"
+                        },
+                        "listField": "hosts",
+                        "resourceIdField": "hostId"
+                    }
+                },
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/OverviewQuery"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "A page of hosts and the totals of all monitored hosts.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Overview"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/app/v1/api/get-host-policy": {
+            "post": {
+                "operationId": "get-host-policy",
+                "summary": "Read the monitoring policy of one host.",
+                "x-rentnerproxy-access": {
+                    "permissionKey": "monitoring-read",
+                    "resource": {
+                        "capability": {
+                            "id": "proxy.hosts.read.v1",
+                            "scope": "proxyHosts"
+                        },
+                        "resourceIdField": "hostId"
+                    }
+                },
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/HostSelector"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "The host, its policy and the defaults.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HostPolicy"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/app/v1/api/save-host-policy": {
+            "post": {
+                "operationId": "save-host-policy",
+                "summary": "Create or replace the monitoring policy of one host.",
+                "x-rentnerproxy-access": {
+                    "permissionKey": "monitoring-write",
+                    "resource": {
+                        "capability": {
+                            "id": "proxy.hosts.read.v1",
+                            "scope": "proxyHosts"
+                        },
+                        "resourceIdField": "hostId"
+                    }
+                },
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/SavePolicy"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "The saved policy.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HostPolicy"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/app/v1/api/get-host-history": {
+            "post": {
+                "operationId": "get-host-history",
+                "summary": "Read the recent samples and outages of one host.",
+                "x-rentnerproxy-access": {
+                    "permissionKey": "monitoring-read",
+                    "resource": {
+                        "capability": {
+                            "id": "proxy.hosts.read.v1",
+                            "scope": "proxyHosts"
+                        },
+                        "resourceIdField": "hostId"
+                    }
+                },
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/HistoryQuery"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Samples, newest first, and the outages of the host.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/History"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    "components": {
+        "securitySchemes": {
+            "AppCredential": {
+                "type": "http",
+                "scheme": "bearer",
+                "description": "Platform-issued credential scoped to the app installation and generation."
+            }
+        },
+        "schemas": {
+            "HostSelector": {
+                "type": "object",
+                "required": ["hostId"],
+                "properties": {
+                    "hostId": {
+                        "type": "string",
+                        "description": "The proxy host ID from the platform listing.",
+                        "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
+                    }
+                },
+                "additionalProperties": false
+            },
+            "OverviewQuery": {
+                "type": "object",
+                "properties": {
+                    "limit": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 100,
+                        "default": 50
+                    },
+                    "cursor": {
+                        "type": "string",
+                        "description": "The nextCursor of the previous page.",
+                        "minLength": 1,
+                        "maxLength": 200,
+                        "pattern": "^[A-Za-z0-9_-]+$"
+                    }
+                },
+                "additionalProperties": false
+            },
+            "Overview": {
+                "type": "object",
+                "required": ["hosts", "nextCursor"],
+                "properties": {
+                    "hosts": {
+                        "type": "array",
+                        "maxItems": 100,
+                        "items": {
+                            "type": "object",
+                            "required": [
+                                "hostId",
+                                "hostname",
+                                "hostEnabled",
+                                "domain",
+                                "monitored",
+                                "availability",
+                                "lastCheckedAt",
+                                "lastCode",
+                                "lastDurationMs",
+                                "lastHttpStatus",
+                                "nextCheckAt"
+                            ],
+                            "properties": {
+                                "hostId": {
+                                    "type": "string"
+                                },
+                                "hostname": {
+                                    "type": "string"
+                                },
+                                "hostEnabled": {
+                                    "type": "boolean"
+                                },
+                                "domain": {
+                                    "type": ["string", "null"]
+                                },
+                                "monitored": {
+                                    "type": "boolean"
+                                },
+                                "availability": {
+                                    "enum": [
+                                        "unknown",
+                                        "healthy",
+                                        "unhealthy",
+                                        "disabled",
+                                        "host_disabled",
+                                        "domain_removed",
+                                        "not_checked",
+                                        "stale"
+                                    ]
+                                },
+                                "lastCheckedAt": {
+                                    "type": ["string", "null"]
+                                },
+                                "lastCode": {
+                                    "type": ["string", "null"]
+                                },
+                                "lastDurationMs": {
+                                    "type": ["integer", "null"]
+                                },
+                                "lastHttpStatus": {
+                                    "type": ["integer", "null"]
+                                },
+                                "nextCheckAt": {
+                                    "type": ["string", "null"]
+                                }
+                            },
+                            "additionalProperties": false
+                        }
+                    },
+                    "nextCursor": {
+                        "type": ["string", "null"],
+                        "description": "An opaque cursor for the next page, or null after the last one."
+                    }
+                },
+                "additionalProperties": false
+            },
+            "SavePolicy": {
+                "type": "object",
+                "description": "Replaces the whole policy: a setting that is left out takes its default. The expected version is the version of the policy being replaced, or null when the host has none.",
+                "required": ["hostId", "expectedVersion", "settings"],
+                "properties": {
+                    "hostId": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
+                    },
+                    "expectedVersion": {
+                        "type": ["string", "null"],
+                        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                    },
+                    "settings": {
+                        "type": "object",
+                        "required": ["domain"],
+                        "properties": {
+                            "domain": {
+                                "type": "string",
+                                "description": "One of the domains of the host, without a wildcard. The upstream sees a request for this domain.",
+                                "minLength": 1,
+                                "maxLength": 253,
+                                "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?([.][a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$"
+                            },
+                            "enabled": {
+                                "type": "boolean",
+                                "default": false
+                            },
+                            "intervalSeconds": {
+                                "type": "integer",
+                                "minimum": 30,
+                                "maximum": 86400,
+                                "default": 60
+                            },
+                            "timeoutMs": {
+                                "type": "integer",
+                                "minimum": 1000,
+                                "maximum": 8000,
+                                "default": 3000
+                            },
+                            "expectedStatus": {
+                                "type": "integer",
+                                "minimum": 100,
+                                "maximum": 599,
+                                "default": 200
+                            },
+                            "failureThreshold": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 20,
+                                "default": 3
+                            },
+                            "recoveryThreshold": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 20,
+                                "default": 2
+                            },
+                            "retentionDays": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 30,
+                                "default": 7
+                            },
+                            "sampleLimit": {
+                                "type": "integer",
+                                "minimum": 10,
+                                "maximum": 10000,
+                                "default": 1440
+                            },
+                            "incidentLimit": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 1000,
+                                "default": 100
+                            }
+                        },
+                        "additionalProperties": false
+                    }
+                },
+                "additionalProperties": false
+            },
+            "HostPolicy": {
+                "type": "object",
+                "required": ["hostId", "hostname", "domains", "policy", "defaults"],
+                "properties": {
+                    "hostId": {
+                        "type": "string"
+                    },
+                    "hostname": {
+                        "type": "string"
+                    },
+                    "domains": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "policy": {
+                        "oneOf": [
+                            {
+                                "type": "null"
+                            },
+                            {
+                                "$ref": "#/components/schemas/PolicyView"
+                            }
+                        ]
+                    },
+                    "defaults": {
+                        "type": "object",
+                        "description": "The settings a new policy starts with.",
+                        "required": [
+                            "enabled",
+                            "intervalSeconds",
+                            "timeoutMs",
+                            "expectedStatus",
+                            "failureThreshold",
+                            "recoveryThreshold",
+                            "retentionDays",
+                            "sampleLimit",
+                            "incidentLimit"
+                        ],
+                        "properties": {
+                            "enabled": {
+                                "type": "boolean",
+                                "default": false
+                            },
+                            "intervalSeconds": {
+                                "type": "integer",
+                                "minimum": 30,
+                                "maximum": 86400,
+                                "default": 60
+                            },
+                            "timeoutMs": {
+                                "type": "integer",
+                                "minimum": 1000,
+                                "maximum": 10000,
+                                "default": 3000
+                            },
+                            "expectedStatus": {
+                                "type": "integer",
+                                "minimum": 100,
+                                "maximum": 599,
+                                "default": 200
+                            },
+                            "failureThreshold": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 20,
+                                "default": 3
+                            },
+                            "recoveryThreshold": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 20,
+                                "default": 2
+                            },
+                            "retentionDays": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 30,
+                                "default": 7
+                            },
+                            "sampleLimit": {
+                                "type": "integer",
+                                "minimum": 10,
+                                "maximum": 10000,
+                                "default": 1440
+                            },
+                            "incidentLimit": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 1000,
+                                "default": 100
+                            }
+                        },
+                        "additionalProperties": false
+                    }
+                },
+                "additionalProperties": false
+            },
+            "PolicyView": {
+                "type": "object",
+                "required": [
+                    "id",
+                    "version",
+                    "settings",
+                    "state",
+                    "availability",
+                    "lastCheckedAt",
+                    "lastOutcome",
+                    "lastCode",
+                    "lastDurationMs",
+                    "lastHttpStatus",
+                    "nextCheckAt"
+                ],
+                "properties": {
+                    "id": {
+                        "type": "string"
+                    },
+                    "version": {
+                        "type": "string"
+                    },
+                    "settings": {
+                        "type": "object",
+                        "required": [
+                            "domain",
+                            "enabled",
+                            "intervalSeconds",
+                            "timeoutMs",
+                            "expectedStatus",
+                            "failureThreshold",
+                            "recoveryThreshold",
+                            "retentionDays",
+                            "sampleLimit",
+                            "incidentLimit"
+                        ],
+                        "properties": {
+                            "domain": {
+                                "type": "string"
+                            },
+                            "enabled": {
+                                "type": "boolean",
+                                "default": false
+                            },
+                            "intervalSeconds": {
+                                "type": "integer",
+                                "minimum": 30,
+                                "maximum": 86400,
+                                "default": 60
+                            },
+                            "timeoutMs": {
+                                "type": "integer",
+                                "minimum": 1000,
+                                "maximum": 10000,
+                                "default": 3000
+                            },
+                            "expectedStatus": {
+                                "type": "integer",
+                                "minimum": 100,
+                                "maximum": 599,
+                                "default": 200
+                            },
+                            "failureThreshold": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 20,
+                                "default": 3
+                            },
+                            "recoveryThreshold": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 20,
+                                "default": 2
+                            },
+                            "retentionDays": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 30,
+                                "default": 7
+                            },
+                            "sampleLimit": {
+                                "type": "integer",
+                                "minimum": 10,
+                                "maximum": 10000,
+                                "default": 1440
+                            },
+                            "incidentLimit": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 1000,
+                                "default": 100
+                            }
+                        },
+                        "additionalProperties": false
+                    },
+                    "state": {
+                        "enum": ["unknown", "healthy", "unhealthy"]
+                    },
+                    "availability": {
+                        "enum": [
+                            "unknown",
+                            "healthy",
+                            "unhealthy",
+                            "disabled",
+                            "host_disabled",
+                            "domain_removed",
+                            "not_checked",
+                            "stale"
+                        ]
+                    },
+                    "lastCheckedAt": {
+                        "type": ["string", "null"]
+                    },
+                    "lastOutcome": {
+                        "type": ["string", "null"]
+                    },
+                    "lastCode": {
+                        "type": ["string", "null"]
+                    },
+                    "lastDurationMs": {
+                        "type": ["integer", "null"]
+                    },
+                    "lastHttpStatus": {
+                        "type": ["integer", "null"]
+                    },
+                    "nextCheckAt": {
+                        "type": ["string", "null"]
+                    }
+                },
+                "additionalProperties": false
+            },
+            "HistoryQuery": {
+                "type": "object",
+                "required": ["hostId"],
+                "properties": {
+                    "hostId": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
+                    },
+                    "status": {
+                        "enum": ["all", "unknown", "healthy", "unhealthy"],
+                        "default": "all"
+                    },
+                    "since": {
+                        "type": "string",
+                        "description": "Only samples from this UTC time on, and the outages open then.",
+                        "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{1,6})?Z$"
+                    },
+                    "before": {
+                        "type": "object",
+                        "description": "The nextCursor of the previous page.",
+                        "required": ["checkedAt", "id"],
+                        "properties": {
+                            "checkedAt": {
+                                "type": "string",
+                                "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{1,6})?Z$"
+                            },
+                            "id": {
+                                "type": "string",
+                                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                            }
+                        },
+                        "additionalProperties": false
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 100,
+                        "default": 50
+                    }
+                },
+                "additionalProperties": false
+            },
+            "History": {
+                "type": "object",
+                "required": ["samples", "outages", "nextCursor"],
+                "properties": {
+                    "samples": {
+                        "type": "array",
+                        "maxItems": 100,
+                        "items": {
+                            "type": "object",
+                            "required": [
+                                "id",
+                                "checkedAt",
+                                "status",
+                                "code",
+                                "durationMs",
+                                "httpStatus"
+                            ],
+                            "properties": {
+                                "id": {
+                                    "type": "string"
+                                },
+                                "checkedAt": {
+                                    "type": "string"
+                                },
+                                "status": {
+                                    "enum": ["unknown", "healthy", "unhealthy"]
+                                },
+                                "code": {
+                                    "enum": [
+                                        "expected_status",
+                                        "unexpected_status",
+                                        "upstream_unreachable",
+                                        "upstream_timeout",
+                                        "upstream_dns_failed",
+                                        "tls_failed",
+                                        "configuration_stale",
+                                        "configuration_changed",
+                                        "host_not_active",
+                                        "runtime_unavailable",
+                                        "busy",
+                                        "invalid_response"
+                                    ]
+                                },
+                                "durationMs": {
+                                    "type": ["integer", "null"]
+                                },
+                                "httpStatus": {
+                                    "type": ["integer", "null"]
+                                }
+                            },
+                            "additionalProperties": false
+                        }
+                    },
+                    "outages": {
+                        "type": "array",
+                        "maxItems": 100,
+                        "items": {
+                            "type": "object",
+                            "required": [
+                                "id",
+                                "startedAt",
+                                "detectedAt",
+                                "recoveryStartedAt",
+                                "recoveredAt",
+                                "failureCode",
+                                "recoveryCode",
+                                "closedReason",
+                                "closedAt"
+                            ],
+                            "properties": {
+                                "id": {
+                                    "type": "string"
+                                },
+                                "startedAt": {
+                                    "type": "string"
+                                },
+                                "detectedAt": {
+                                    "type": "string"
+                                },
+                                "recoveryStartedAt": {
+                                    "type": ["string", "null"]
+                                },
+                                "recoveredAt": {
+                                    "type": ["string", "null"]
+                                },
+                                "failureCode": {
+                                    "type": "string"
+                                },
+                                "recoveryCode": {
+                                    "type": ["string", "null"]
+                                },
+                                "closedReason": {
+                                    "type": ["string", "null"]
+                                },
+                                "closedAt": {
+                                    "type": ["string", "null"]
+                                }
+                            },
+                            "additionalProperties": false
+                        }
+                    },
+                    "nextCursor": {
+                        "oneOf": [
+                            {
+                                "type": "null"
+                            },
+                            {
+                                "type": "object",
+                                "required": ["checkedAt", "id"],
+                                "properties": {
+                                    "checkedAt": {
+                                        "type": "string"
+                                    },
+                                    "id": {
+                                        "type": "string"
+                                    }
+                                },
+                                "additionalProperties": false
+                            }
+                        ]
+                    }
+                },
+                "additionalProperties": false
+            }
+        }
+    }
+}
