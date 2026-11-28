@@ -8,6 +8,16 @@ Official RentnerProxy app that watches the availability of proxy host upstreams,
 - One scheduler per process batches due checks into at most 32 probes per request, pauses with jitter when the platform is busy, limits the probe budget or is unavailable, lists the hosts again when one was removed, disabled or lost its domain, and stops all work when a newer generation replaced the process.
 - Classifies each probe result exactly like built-in monitoring (see `src/lib/monitoring/classify.ts`, tested against the SDK's upstream probe fixtures) and advances the state with the same thresholds (`src/lib/monitoring/state.ts`).
 - Serves the `monitoring` provider, which reports one sample per monitored host with its state (`healthy`, `unhealthy`, `unknown` or `stale`) and latency, and four operations for the overview, a host policy and a host's samples and outages (`api/openapi.json`).
+- Brings the views and actions of built-in monitoring to its UI, in the eight platform languages and with the platform's wording.
+
+## UI
+
+The UI declares two slots. The `navigation` page lists the hosts the user may see (refreshed every 30 s) and opens a host in place. The `proxyHostTab` slot shows the host whose ID the platform passes in the document fragment; an ID that does not match the `HostSelector` pattern never reaches an operation. A host shows its current state and two tabs, refreshed every 15 s:
+
+- **Overview**: status and period filters sent to the server, a response duration chart, a strip of the last 40 checks, the outages, and a checks table with search, column filters and sorting. History loads in pages of 100, at most 300.
+- **Settings**: the policy form with optimistic concurrency on its version. A save that the platform answers with 409 after another change keeps the draft and waits for a discard. Stored or imported policies may hold a timeout up to 10,000 ms, but a save accepts at most 8,000 ms, so the form asks to lower it.
+
+The app document cannot read the user's permission keys: the platform keeps them outside the bridge. The UI therefore offers the form until a save is refused with 403, and then shows the settings read-only for the rest of the session. A refused read shows that the user may not view monitoring and stops polling.
 
 ## Data
 
@@ -41,6 +51,8 @@ bun run test
 bun run build
 ```
 
-`bun run dev` starts the real backend behind a local Platform stub that lists three sample hosts and answers probes, and hosts the UI in an isolated iframe. Set `APP_DEV_DATABASE_URL` to the superuser URL of a disposable PostgreSQL 18 to give the app its database; without one the app is ready but answers its operations with 503. `bun run test` runs the database and runtime tests when `APP_TEST_DATABASE_URL` points to such a server.
+`bun run dev` starts the real backend behind a local Platform stub that lists three sample hosts and answers probes, and hosts the UI in an isolated iframe. `bun run dev --fixtures` serves the UI operations from sample data instead, without the Linux runtime or a database. The stub page switches the slot, host ID, permissions (read and write, read only, none) and language, and its *Change policy elsewhere* button provokes a save conflict. Set `APP_DEV_DATABASE_URL` to the superuser URL of a disposable PostgreSQL 18 to give the app its database; without one the app is ready but answers its operations with 503. `bun run test` runs the database and runtime tests when `APP_TEST_DATABASE_URL` points to such a server.
 
 `bun run build` writes a `.tar.zst` development archive under `dist/`.
+
+CI runs the UI flows in Chromium against the fixtures with `bun .github/scripts/ci/browser-ui.ts <built ui directory>`; set `PLAYWRIGHT_CHANNEL=chrome` or `msedge` to use an installed browser instead of Playwright's.

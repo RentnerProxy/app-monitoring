@@ -1,0 +1,61 @@
+import { useId } from 'react'
+
+import type { CheckSlot, SampleView } from '@/lib/monitoring/Types/views.types.ts'
+
+import { useMonitoringContext } from '../../../Hooks/useMonitoringContext.ts'
+import AvailabilityBadge from '../../AvailabilityBadge.tsx'
+
+export default function CheckStrip({ slots }: { readonly slots: readonly CheckSlot<SampleView>[] }) {
+    const { t, formatDateTime } = useMonitoringContext()
+    const id = useId()
+    return (
+        <ol
+            aria-label={t('hostMonitoring.observations')}
+            className="m-0 flex min-w-0 list-none gap-0.5 p-0 sm:gap-1"
+        >
+            {slots.map(({ id: slotId, sample }, index) => (
+                <li key={slotId} className="group relative min-w-0 flex-1">
+                    {sample ? (
+                        <>
+                            <button
+                                type="button"
+                                aria-label={`${formatDateTime(sample.checkedAt)} · ${t(`hostMonitoring.states.${sample.status}`)}`}
+                                aria-describedby={`${id}-${index}`}
+                                data-status={sample.status}
+                                onKeyDown={(event) => {
+                                    if (event.key === 'Escape') event.currentTarget.blur()
+                                }}
+                                className={`block h-7 w-full cursor-default rounded-sm border-0 p-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${sample.status === 'healthy' ? 'bg-success' : sample.status === 'unhealthy' ? 'bg-danger' : 'bg-line-strong'}`}
+                            />
+                            <div
+                                role="tooltip"
+                                id={`${id}-${index}`}
+                                className={`pointer-events-none absolute bottom-full z-20 mb-2 hidden w-max max-w-64 gap-2 rounded-xl border border-line-strong bg-surface-raised p-3 text-left text-xs text-ink shadow-lg group-focus-within:grid group-hover:grid ${index < slots.length / 4 ? 'left-0' : index >= (slots.length * 3) / 4 ? 'right-0' : 'left-1/2 -translate-x-1/2'}`}
+                            >
+                                <time dateTime={sample.checkedAt.toISOString()}>
+                                    {formatDateTime(sample.checkedAt)}
+                                </time>
+                                <AvailabilityBadge availability={sample.status} />
+                                <dl className="m-0 grid grid-cols-[auto_auto] gap-x-4 gap-y-1">
+                                    <dt className="text-muted">{t('hostMonitoring.duration')}</dt>
+                                    <dd className="m-0 text-right font-mono">
+                                        {sample.durationMs === null ? '—' : `${sample.durationMs} ms`}
+                                    </dd>
+                                    <dt className="text-muted">{t('hostMonitoring.httpStatus')}</dt>
+                                    <dd className="m-0 text-right font-mono">
+                                        {sample.httpStatus ?? '—'}
+                                    </dd>
+                                </dl>
+                                <span>{t(`hostMonitoring.codes.${sample.code}`)}</span>
+                            </div>
+                        </>
+                    ) : (
+                        <span className="block h-7 rounded-sm border border-line bg-surface-hover">
+                            <span className="sr-only">{t('hostMonitoring.states.not_checked')}</span>
+                        </span>
+                    )}
+                </li>
+            ))}
+        </ol>
+    )
+}

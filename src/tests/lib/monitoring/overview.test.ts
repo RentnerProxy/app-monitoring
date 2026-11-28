@@ -1,9 +1,10 @@
 import { expect, test } from 'bun:test'
 
-import openapi from '../../api/openapi.json'
-import { validateJson } from '../lib/json-schema.ts'
-import { copy } from '../features/Monitoring/copy.ts'
-import { readOverviewPage, summarize, type OverviewHost } from '../features/Monitoring/overview.ts'
+import openapi from '../../../../api/openapi.json'
+import { validateJson } from '../../../lib/json-schema.ts'
+import { locales } from '../../../lib/Language/translate.ts'
+import { readOverviewPage, summarize } from '../../../lib/monitoring/overview.ts'
+import type { OverviewHost } from '../../../lib/monitoring/Types/views.types.ts'
 
 const page = {
     hosts: [
@@ -80,14 +81,11 @@ test('Anything else is no page', () => {
     }
 })
 
-test('Every availability the app reports has a label in both languages', () => {
+test('Every availability the app reports has a label in every language', () => {
     const states = (openapi.components.schemas.Overview.properties.hosts.items.properties
         .availability.enum ?? []) as string[]
-    for (const language of [copy.en, copy.de]) {
-        for (const state of states) {
-            expect(Object.keys(language.availability)).toContain(state)
-        }
-        expect(Object.keys(language.availability).toSorted()).toEqual(states.toSorted())
+    for (const messages of Object.values(locales)) {
+        expect(Object.keys(messages.hostMonitoring.states).toSorted()).toEqual(states.toSorted())
     }
 })
 

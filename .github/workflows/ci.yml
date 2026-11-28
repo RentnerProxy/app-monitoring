@@ -106,6 +106,7 @@ jobs:
               run: |
                   node node_modules/@playwright/test/cli.js install --with-deps --only-shell chromium
                   bun --no-env-file --no-orphans .github/scripts/ci/browser-smoke.ts "$RUNNER_TEMP/package"
+                  bun --no-env-file --no-orphans .github/scripts/ci/browser-ui.ts "$RUNNER_TEMP/package/ui"
 
             - name: Upload development artifact
               uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

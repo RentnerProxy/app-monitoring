@@ -15,6 +15,10 @@ const theme = requiredElement<HTMLSelectElement>('#theme')
 const locale = requiredElement<HTMLSelectElement>('#locale')
 const route = requiredElement<HTMLSelectElement>('#route')
 const ready = requiredElement<HTMLInputElement>('#app-ready')
+const slot = requiredElement<HTMLSelectElement>('#slot')
+const hostId = requiredElement<HTMLInputElement>('#host-id')
+const permissions = requiredElement<HTMLSelectElement>('#permissions')
+const touchPolicy = document.querySelector<HTMLButtonElement>('#touch-policy')
 const dialog = requiredElement<HTMLDialogElement>('dialog')
 const failure = requiredElement<HTMLElement>('#bridge-failed')
 const installId = document.body.dataset.installationId
@@ -37,11 +41,14 @@ function openBridge(nextGeneration: number) {
     const frame = document.createElement('iframe')
     frame.id = 'monitoring-app'
     frame.title = 'Monitoring app'
-    frame.width = '800'
-    frame.height = '450'
+    // The platform shows the host tab in a modal at least 24rem high, the navigation page larger.
+    frame.width = '960'
+    frame.height = slot.value === 'proxyHostTab' ? '384' : '640'
     frame.setAttribute('sandbox', 'allow-scripts')
-    frame.src =
-        APP_ASSET_PREFIX + 'index.html#' + new URLSearchParams({ nonce, slot: 'navigation' })
+    // Like the platform: the slot, and the host ID only for the host tab, in the fragment.
+    const fragment = new URLSearchParams({ nonce, slot: slot.value })
+    if (slot.value === 'proxyHostTab' && hostId.value) fragment.set('hostId', hostId.value)
+    frame.src = APP_ASSET_PREFIX + 'index.html#' + fragment.toString()
 
     let control: MessagePort | undefined
     let session: MessagePort | undefined
@@ -217,7 +224,12 @@ function openBridge(nextGeneration: number) {
         // Serialize first: a payload that cannot be sent must not hold a slot nothing would free.
         let body: string
         try {
-            body = JSON.stringify({ operationId, idempotencyKey, payload })
+            body = JSON.stringify({
+                operationId,
+                idempotencyKey,
+                payload,
+                permissions: permissions.value,
+            })
         } catch {
             sendApiResult(requestId, undefined)
             return
@@ -240,21 +252,23 @@ function openBridge(nextGeneration: number) {
             .catch(fail)
     }
 
-    function sendApiResult(requestId: string, payload: Record<string, unknown> | undefined) {
+    /** Forward the stub's answer, a payload or a platform problem, as the host's `apiResult`. */
+    function sendApiResult(requestId: string, reply: Record<string, unknown> | undefined) {
         if (closed) return
         const result =
-            payload === undefined
-                ? {
+            reply?.ok === true && isRecord(reply.payload)
+                ? { ok: true, payload: reply.payload }
+                : {
                       ok: false,
                       problem: {
-                          requestId,
-                          status: 502,
                           type: 'urn:rentnerproxy:problem:unavailable',
-                          code: 'unavailable',
                           title: 'Operation unavailable',
+                          status: 502,
+                          code: 'unavailable',
+                          ...(reply?.ok === false && isRecord(reply.problem) && reply.problem),
+                          requestId,
                       },
                   }
-                : { ok: true, payload }
         session?.postMessage({ type: 'apiResult', ...binding, requestId, result })
     }
 
@@ -277,6 +291,22 @@ for (const control of [theme, locale, route, ready]) {
     control.addEventListener('change', () => bridge?.sendContext())
 }
 requiredElement('#replace-frame').addEventListener('click', replaceFrame)
+// Another slot or host is another document, as in the platform.
+slot.addEventListener('change', replaceFrame)
+hostId.addEventListener('change', replaceFrame)
+touchPolicy?.addEventListener('click', () => {
+    void fetch('/dev/v1/touch-policy', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ hostId: hostId.value }),
+    })
+        .then((response) => {
+            touchPolicy.dataset.changed = String(response.ok)
+        })
+        .catch(() => {
+            touchPolicy.dataset.changed = 'false'
+        })
+})
 requiredElement('#retry-frame').addEventListener('click', replaceFrame)
 requiredElement('#confirm-dialog').addEventListener('click', () =>
     bridge?.settleDialog('confirmed'),

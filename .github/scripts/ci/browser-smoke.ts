@@ -61,7 +61,7 @@ try {
             await expect(frame.getByRole('heading', { name: 'Monitoring' })).toBeVisible()
             if (database) {
                 await expect(frame.getByRole('row', { name: /app\.example\.net/u })).toBeVisible()
-                await expect(frame.getByText('Not monitored')).toBeVisible()
+                await expect(frame.getByText('Monitoring disabled')).toBeVisible()
             } else {
                 // Without a database the operations answer 503 and the page says so.
                 await expect(frame.locator('output')).toContainText('could not be read')
@@ -107,10 +107,12 @@ try {
             // The document language follows the copy the app renders, not the host locale.
             await page.selectOption('#locale', 'fr-FR')
             await expect(frame.locator('html')).toHaveAttribute('data-theme', 'dark')
+            await expect(frame.locator('html')).toHaveAttribute('lang', 'fr')
+            await page.selectOption('#locale', 'ja')
             await expect(frame.locator('html')).toHaveAttribute('lang', 'en')
             await page.selectOption('#locale', 'de')
             await expect(frame.locator('html')).toHaveAttribute('lang', 'de')
-            if (database) await expect(frame.getByText('Nicht überwacht')).toBeVisible()
+            if (database) await expect(frame.getByText('Monitoring deaktiviert')).toBeVisible()
 
             await page.getByRole('button', { name: 'Replace app' }).click()
             await expect(page.locator('body')).toHaveAttribute('data-generation', '2')
