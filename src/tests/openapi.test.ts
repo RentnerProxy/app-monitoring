@@ -203,6 +203,11 @@ test('The manifest declares the provider, the grants and the permissions the app
     expect(app.capabilities).toEqual([
         { id: 'proxy.hosts.read.v1', scope: 'proxyHosts' },
         { id: 'diagnostics.upstream.probe.v2', scope: 'proxyHosts' },
+        // Opens, updates and resolves the outages of the app's own incident category.
+        { id: 'notifications.incidents.manage.v1', scope: 'installation' },
+    ])
+    expect(app.incidentCategories).toEqual([
+        { id: 'host-availability', name: 'Host availability', resource: 'proxyHost' },
     ])
     expect(app.permissions).toEqual(['monitoring-read', 'monitoring-write'])
     expect(app.ui.slots).toEqual(['navigation'])
