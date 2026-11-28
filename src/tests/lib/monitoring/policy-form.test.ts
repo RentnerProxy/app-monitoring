@@ -185,7 +185,11 @@ test('A save that finishes after the session changed leaves the newer draft alon
         reduceDraft(synced('v1'), { type: 'sync', owner: 'next:host-app', view: view('v2') }),
         '120',
     )
-    const late = reduceDraft(newer, { type: 'saved', owner, view: view('v3', { timeoutMs: 5_000 }) })
+    const late = reduceDraft(newer, {
+        type: 'saved',
+        owner,
+        view: view('v3', { timeoutMs: 5_000 }),
+    })
     expect(late).toBe(newer)
     expect(late.values.intervalSeconds).toBe('120')
     expect(late.baseVersion).toBe('v2')
