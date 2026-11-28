@@ -5,7 +5,7 @@ import { sameSettings, type MonitoringSettings } from '@/lib/monitoring/settings
 import type { MonitoringState, OutcomeCode } from '@/lib/monitoring/types.ts'
 
 import { prunePolicyHistory } from './retention.ts'
-import { frozenKey } from './state.ts'
+import { frozenKey, lockEngineShared } from './state.ts'
 import type { PolicyRow } from './types.ts'
 
 /** A monitored policy with the host as far as the availability needs it. */
@@ -129,6 +129,7 @@ export function createPolicyStore(sql: SQL): PolicyStore {
 
         async savePolicy({ hostId, expectedVersion, settings }) {
             return sql.begin(async (transaction): Promise<SaveResult> => {
+                await lockEngineShared(transaction)
                 const [frozen] = await transaction`
                     SELECT 1 AS frozen FROM app.app_state WHERE key = ${frozenKey}`
                 if (frozen) return { kind: 'frozen' }

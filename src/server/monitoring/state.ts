@@ -2,19 +2,40 @@ import type { SQL } from 'bun'
 
 export const frozenKey = 'engine.frozen'
 
+/** The advisory lock key of the freeze, fixed for this app. */
+const freezeLock = 7_421_917
+
 /**
- * Hold the engine back, or let it run again. While frozen no check is claimed, no result is
- * recorded, no policy changes and retention deletes nothing: the legacy handoff import writes the
- * tables alone.
+ * Take the freeze lock in shared mode for the rest of the transaction. Every writer of monitoring
+ * data takes it first, before it reads the flag and before any row lock, so writers run in
+ * parallel with each other but never overlap a change of the flag.
+ */
+export async function lockEngineShared(transaction: SQL) {
+    await transaction`SELECT pg_advisory_xact_lock_shared(${freezeLock}::bigint)`
+}
+
+/** Take the freeze lock exclusively: it waits for every writer that holds it shared. */
+export async function lockEngineExclusive(transaction: SQL) {
+    await transaction`SELECT pg_advisory_xact_lock(${freezeLock}::bigint)`
+}
+
+/**
+ * Hold the engine back, or let it run again. Setting the flag waits for every writer that read
+ * "unfrozen" to commit or roll back, and a writer that starts afterwards sees the flag. So once
+ * this returns, no claim, result, policy change or retention sweep writes until it is cleared:
+ * the legacy handoff import writes the tables alone.
  */
 export async function setFrozen(sql: SQL, frozen: boolean) {
-    if (frozen) {
-        await sql`
-            INSERT INTO app.app_state (key, value) VALUES (${frozenKey}, 'true'::jsonb)
-            ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = now()`
-    } else {
-        await sql`DELETE FROM app.app_state WHERE key = ${frozenKey}`
-    }
+    await sql.begin(async (transaction) => {
+        await lockEngineExclusive(transaction)
+        if (frozen) {
+            await transaction`
+                INSERT INTO app.app_state (key, value) VALUES (${frozenKey}, 'true'::jsonb)
+                ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = now()`
+        } else {
+            await transaction`DELETE FROM app.app_state WHERE key = ${frozenKey}`
+        }
+    })
 }
 
 export async function isFrozen(sql: SQL) {

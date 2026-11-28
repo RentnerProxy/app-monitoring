@@ -4,7 +4,7 @@ import { advanceState } from '@/lib/monitoring/state.ts'
 import type { MonitoringState, Outcome } from '@/lib/monitoring/types.ts'
 
 import { prunePolicyHistory } from './retention.ts'
-import { frozenKey } from './state.ts'
+import { frozenKey, lockEngineShared } from './state.ts'
 import type { CheckStore, Claim } from './types.ts'
 
 /** A lease outlives one probe batch (10 s deadline) with room for storage. */
@@ -22,7 +22,9 @@ export function createCheckStore(sql: SQL): CheckStore {
     return {
         async claimDue(limit) {
             if (!Number.isInteger(limit) || limit < 1) return []
-            const rows = await sql`
+            const rows = await sql.begin(async (transaction) => {
+                await lockEngineShared(transaction)
+                return transaction`
                 WITH due AS (
                     SELECT p.id
                     FROM app.host_check_policies p
@@ -45,6 +47,7 @@ export function createCheckStore(sql: SQL): CheckStore {
                 RETURNING p.id, p.version, p.lease_token, p.proxy_host_id, p.domain,
                     p.expected_status, p.timeout_ms, p.next_check_at,
                     h.probe_revision AS host_probe_revision`
+            })
             return rows.map((row: Record<string, unknown>): Claim => ({
                 policyId: String(row.id),
                 version: String(row.version),
@@ -126,6 +129,7 @@ async function record(
     outcome: Outcome,
     observedRevision: string,
 ): Promise<boolean> {
+    await lockEngineShared(transaction)
     const [policy] = (await transaction`
         SELECT p.id, p.version, p.domain, p.state, p.failure_count, p.recovery_count,
             p.failure_started_at, p.recovery_started_at, p.failure_threshold,

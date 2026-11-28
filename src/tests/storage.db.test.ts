@@ -10,7 +10,7 @@ import { createCheckStore } from '../server/monitoring/checks.ts'
 import { createHostStore } from '../server/monitoring/hosts.ts'
 import { createPolicyStore, isoMicroseconds } from '../server/monitoring/policies.ts'
 import { prunePolicyHistory, sweepHistory } from '../server/monitoring/retention.ts'
-import { setFrozen } from '../server/monitoring/state.ts'
+import { lockEngineExclusive, lockEngineShared, setFrozen } from '../server/monitoring/state.ts'
 import type { Claim, ListedHost } from '../server/monitoring/types.ts'
 import { adminUrl, withAppDatabase } from './support/database.ts'
 
@@ -784,3 +784,170 @@ test('Microsecond timestamps keep their full precision', () => {
     expect(isoMicroseconds('2026-01-01 00:00:00')).toBe('2026-01-01T00:00:00.000000Z')
     expect(isoMicroseconds(null)).toBeNull()
 })
+
+/** Run a transaction that holds a freeze lock until released, and wait until it holds it. */
+async function holdLock(
+    sql: SQL,
+    mode: 'shared' | 'exclusive',
+    write?: (tx: SQL) => Promise<void>,
+) {
+    const held = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const done = sql.begin(async (transaction) => {
+        if (mode === 'shared') await lockEngineShared(transaction)
+        else await lockEngineExclusive(transaction)
+        await write?.(transaction)
+        held.resolve()
+        await release.promise
+    })
+    await held.promise
+    // A failing test must not leave the transaction open.
+    setTimeout(() => release.resolve(), 3_000).unref()
+    return { release: () => release.resolve(), done }
+}
+
+/** True when the promise has not settled after the given time. */
+async function stillPending(promise: Promise<unknown>, milliseconds = 400) {
+    const settled = Symbol('settled')
+    const outcome = await Promise.race([
+        promise.then(
+            () => settled,
+            () => settled,
+        ),
+        Bun.sleep(milliseconds).then(() => 'pending' as const),
+    ])
+    return outcome === 'pending'
+}
+
+databaseTest(
+    'Freezing waits for a writer that read "unfrozen", and a writer after it sees the freeze',
+    async () => {
+        await withAppDatabase(async (sql) => {
+            await seed(sql)
+            const checks = createCheckStore(sql)
+            await makeDue(sql)
+            const [claim] = (await checks.claimDue(1)) as [Claim]
+            // A writer that has read "unfrozen" and has not committed yet.
+            const writer = await holdLock(sql, 'shared', async (transaction) => {
+                const rows =
+                    await transaction`SELECT 1 FROM app.app_state WHERE key = 'engine.frozen'`
+                expect(rows).toHaveLength(0)
+            })
+            const frozen = setFrozen(sql, true)
+            expect(await stillPending(frozen)).toBe(true)
+            writer.release()
+            await writer.done
+            await frozen
+            // Everything after the freeze sees it.
+            expect(await checks.complete(claim, healthy, revision)).toBe(false)
+            await makeDue(sql)
+            expect(await checks.claimDue(10)).toEqual([])
+            expect(await sweepHistory(sql)).toBe(false)
+            const saved = await createPolicyStore(sql).savePolicy({
+                hostId: 'host-1',
+                expectedVersion: null,
+                settings: withDefaults({ domain: 'host-1.example.net' }),
+            })
+            expect(saved.kind).toBe('frozen')
+        })
+    },
+    20_000,
+)
+
+// One connection pool serves the writer and the freeze, so each writer is tried on its own.
+const writers: [string, (sql: SQL, leased: Claim) => Promise<unknown>, unknown][] = [
+    ['the claim', (sql) => createCheckStore(sql).claimDue(10), []],
+    [
+        'the result',
+        (sql, leased) => createCheckStore(sql).complete(leased, healthy, revision),
+        false,
+    ],
+    [
+        'the policy save',
+        async (sql) =>
+            (
+                await createPolicyStore(sql).savePolicy({
+                    hostId: 'host-1',
+                    expectedVersion: null,
+                    settings: withDefaults({ domain: 'host-1.example.net' }),
+                })
+            ).kind,
+        'frozen',
+    ],
+    ['the retention sweep', (sql) => sweepHistory(sql), false],
+]
+
+for (const [name, write, expected] of writers) {
+    databaseTest(
+        `${name} waits while the freeze changes, then sees the new flag`,
+        async () => {
+            await withAppDatabase(async (sql) => {
+                await seed(sql)
+                await makeDue(sql)
+                const [leased] = (await createCheckStore(sql).claimDue(1)) as [Claim]
+                await makeDue(sql)
+                // A freeze that has set the flag but not committed yet: the flag is not visible.
+                const freezing = await holdLock(sql, 'exclusive', async (transaction) => {
+                    await transaction`
+                        INSERT INTO app.app_state (key, value) VALUES ('engine.frozen', 'true'::jsonb)`
+                })
+                const pending = write(sql, leased)
+                expect(await stillPending(pending, 400)).toBe(true)
+                freezing.release()
+                await freezing.done
+                expect(await pending).toEqual(expected)
+            })
+        },
+        20_000,
+    )
+}
+
+databaseTest(
+    'Thawing lets every writer proceed again',
+    async () => {
+        await withAppDatabase(async (sql) => {
+            await seed(sql)
+            const checks = createCheckStore(sql)
+            await setFrozen(sql, true)
+            await makeDue(sql)
+            expect(await checks.claimDue(10)).toEqual([])
+            await setFrozen(sql, false)
+            const [claim] = (await checks.claimDue(10)) as [Claim]
+            expect(claim).toBeDefined()
+            expect(await checks.complete(claim, healthy, revision)).toBe(true)
+            expect(await sweepHistory(sql)).toBe(true)
+            const current = await createPolicyStore(sql).readPolicy('host-1')
+            const saved = await createPolicyStore(sql).savePolicy({
+                hostId: 'host-1',
+                expectedVersion: current?.version ?? null,
+                settings: withDefaults({ domain: 'host-1.example.net', intervalSeconds: 90 }),
+            })
+            expect(saved.kind).toBe('saved')
+        })
+    },
+    20_000,
+)
+
+databaseTest(
+    'Writers run in parallel with each other: the lock they share does not serialize them',
+    async () => {
+        await withAppDatabase(async (sql) => {
+            // Both transactions must be inside at the same time to pass the barrier.
+            let inside = 0
+            const both = Promise.withResolvers<void>()
+            const writer = () =>
+                sql.begin(async (transaction) => {
+                    await lockEngineShared(transaction)
+                    inside += 1
+                    if (inside === 2) both.resolve()
+                    await both.promise
+                })
+            const outcome = await Promise.race([
+                Promise.all([writer(), writer()]).then(() => 'parallel' as const),
+                Bun.sleep(3_000).then(() => 'serialized' as const),
+            ])
+            expect(outcome).toBe('parallel')
+        })
+    },
+    20_000,
+)

@@ -2,7 +2,7 @@ import type { SQL, TransactionSQL } from 'bun'
 
 import { MONITORING_LIMITS } from '@/lib/monitoring/config.ts'
 
-import { frozenKey } from './state.ts'
+import { frozenKey, lockEngineShared } from './state.ts'
 
 export interface RetainedPolicy {
     id: string
@@ -63,6 +63,7 @@ export async function prunePolicyHistory(executor: Executor, policy: RetainedPol
  */
 export async function sweepHistory(sql: SQL): Promise<boolean> {
     return sql.begin(async (transaction) => {
+        await lockEngineShared(transaction)
         const [frozen] = await transaction`
             SELECT 1 AS frozen FROM app.app_state WHERE key = ${frozenKey}`
         if (frozen) return false
