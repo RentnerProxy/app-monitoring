@@ -14,6 +14,7 @@ import {
     readHandoffPart,
     replaceHandoffExport,
 } from '../../scripts/dev/platform-state.ts'
+import { abortKey, createPlatformPorts } from '../server/monitoring/platform.ts'
 import { createPlatformClient, newIdempotencyKey } from '../server/platform-client.ts'
 import { exportRows } from './support/handoff.ts'
 
@@ -78,7 +79,7 @@ linuxTest(
                         installationId: 'monitoring-fixture',
                         generation: 1,
                         runtimeProfile: app.requires.runtimeProfile,
-                        versions: { appProtocol: '1.0.0', platformApi: '1.0.0', uiBridge: '1.0.0' },
+                        versions: { appProtocol: '1.1.0', platformApi: '1.1.0', uiBridge: '1.1.0' },
                         capabilities: grants,
                     }),
                 })
@@ -113,3 +114,129 @@ linuxTest(
         }
     },
 )
+
+/** A stub platform at the protocol the installation negotiated, with typed ports on top. */
+async function withHandoffStub(
+    platformApi: string,
+    run: (handoff: {
+        ports: ReturnType<typeof createPlatformPorts>
+        client: ReturnType<typeof createPlatformClient>
+        state: ReturnType<typeof createDevPlatformState>
+    }) => Promise<void>,
+    options?: Parameters<typeof createDevPlatformState>[0],
+) {
+    const directory = await mkdtemp('/tmp/rentnerproxy-stub-')
+    const credential = randomBytes(32).toString('base64url')
+    const state = createDevPlatformState(options)
+    const core = startDevCore({
+        socket: join(directory, 'core.sock'),
+        credential,
+        state,
+        context: parseProtocolDocument('PlatformContext', {
+            appId: app.id,
+            installationId: 'monitoring-fixture',
+            generation: 1,
+            runtimeProfile: app.requires.runtimeProfile,
+            versions: { appProtocol: platformApi, platformApi, uiBridge: platformApi },
+            capabilities: [],
+        }),
+    })
+    try {
+        const client = createPlatformClient({
+            coreSocket: join(directory, 'core.sock'),
+            coreAuthorization: 'Bearer ' + credential,
+            installationId: 'monitoring-fixture',
+            generation: 1,
+        })
+        await run({ ports: createPlatformPorts(client), client, state })
+    } finally {
+        await core.stop()
+        await rm(directory, { recursive: true, force: true })
+    }
+}
+
+linuxTest('The stub sends offered and refused only to an app that negotiated 1.1.0', async () => {
+    await withHandoffStub('1.0.0', async ({ ports, state }) => {
+        const signal = AbortSignal.timeout(5_000)
+        const plain = await ports.getHandoff(signal)
+        expect(plain).toMatchObject({ state: 'platform' })
+        expect(plain).not.toHaveProperty('offered')
+        expect(plain).not.toHaveProperty('refused')
+        const begun = await ports.beginHandoff(signal)
+        expect(begun).not.toHaveProperty('offered')
+        expect(begun).not.toHaveProperty('refused')
+        expect(state.handoff.owner).toBe('exported')
+    })
+    await withHandoffStub(
+        '1.1.0',
+        async ({ ports }) => {
+            const signal = AbortSignal.timeout(5_000)
+            expect(await ports.getHandoff(signal)).toMatchObject({
+                domain: 'monitoring',
+                state: 'platform',
+                offered: false,
+                refused: null,
+            })
+        },
+        { offered: false },
+    )
+    await withHandoffStub('1.1.0', async ({ ports }) => {
+        const signal = AbortSignal.timeout(5_000)
+        expect(await ports.getHandoff(signal)).toMatchObject({ offered: true, refused: null })
+        expect(await ports.beginHandoff(signal)).toMatchObject({
+            state: 'exported',
+            offered: true,
+            refused: null,
+        })
+    })
+})
+
+linuxTest('The stub aborts like the platform: before the commit, for its own digest', async () => {
+    await withHandoffStub('1.1.0', async ({ ports, client, state }) => {
+        const signal = AbortSignal.timeout(5_000)
+        const { digest } = state.handoff
+        // Without a handoff there is nothing to undo, and nothing is recorded.
+        await ports.abortHandoff('1'.repeat(64), 'other', undefined, signal)
+        expect(state.handoff.aborts).toEqual([])
+        expect(await ports.getHandoff(signal)).toMatchObject({ refused: null })
+
+        await ports.beginHandoff(signal)
+        // Another digest changes nothing.
+        await expect(
+            ports.abortHandoff('0'.repeat(64), 'other', undefined, signal),
+        ).rejects.toMatchObject({ problem: { status: 409, code: 'conflict' } })
+        expect(state.handoff.owner).toBe('exported')
+
+        await ports.abortHandoff(digest, 'invalidExport', 'Part 3 row 2: invalid domain', signal)
+        expect(state.handoff.owner).toBe('platform')
+        expect(state.handoff.aborts).toEqual([
+            { digest, reason: 'invalidExport', detail: 'Part 3 row 2: invalid domain' },
+        ])
+        const status = await ports.getHandoff(signal)
+        expect(status).toMatchObject({
+            state: 'platform',
+            offered: true,
+            refused: { reason: 'invalidExport' },
+        })
+        // The same key with another reason conflicts.
+        await expect(
+            client.call('abortLegacyHandoff', {
+                pathParameter: 'monitoring',
+                idempotencyKey: abortKey(digest),
+                body: { digest, reason: 'importFailed' },
+            }),
+        ).rejects.toMatchObject({ problem: { status: 409, code: 'idempotencyConflict' } })
+
+        // A begin keeps the refusal that preceded the export; a commit clears it. A committed
+        // handoff cannot be aborted.
+        await ports.beginHandoff(signal)
+        expect(await ports.getHandoff(signal)).toMatchObject({
+            refused: { reason: 'invalidExport' },
+        })
+        await ports.commitHandoff(digest, signal)
+        expect(await ports.getHandoff(signal)).toMatchObject({ state: 'committed', refused: null })
+        await expect(
+            ports.abortHandoff('2'.repeat(64), 'other', undefined, signal),
+        ).rejects.toMatchObject({ problem: { status: 409, code: 'handoffCommitted' } })
+    })
+})

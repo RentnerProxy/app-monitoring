@@ -72,11 +72,27 @@ export type ExportRow = (string | number | boolean | null)[]
 /** The parsed content of one part. */
 export type ParsedPart = { kind: 'manifest' | 'end' } | { kind: RowKind; rows: ExportRow[] }
 
-/** The export does not match the format. Messages carry a position and a column, never values. */
+/**
+ * The export does not match the format. Messages carry a position and a column, never values: the
+ * platform shows them to administrators when the app refuses the export.
+ */
 export class InvalidExport extends Error {
-    constructor(message: string) {
+    constructor(
+        message: string,
+        /** The reason the app gives the platform when it aborts the handoff. */
+        readonly abortReason:
+            'invalidExport' | 'unsupportedFormat' | 'importFailed' = 'invalidExport',
+    ) {
         super(message)
         this.name = 'InvalidExport'
+    }
+}
+
+/** The export is of a format, a version or a column layout this app does not know. */
+export class UnsupportedExport extends InvalidExport {
+    constructor(message: string) {
+        super(message, 'unsupportedFormat')
+        this.name = 'UnsupportedExport'
     }
 }
 
@@ -306,6 +322,13 @@ export function createExportReader(probeTimeoutCapMs: number) {
     let timeoutsAboveCap = 0
 
     function manifest(part: Record<string, unknown>) {
+        // A manifest of another format or version is one this app cannot read at all.
+        if (
+            typeof part.format === 'string' &&
+            (part.format !== handoffFormat || part.version !== handoffVersion)
+        ) {
+            throw new UnsupportedExport('Part 0 is a manifest of another format or version')
+        }
         if (
             !hasKeys(part, ['format', 'version', 'kind', 'columns']) ||
             part.format !== handoffFormat ||
@@ -326,7 +349,7 @@ export function createExportReader(probeTimeoutCapMs: number) {
                 )
             })
         ) {
-            throw new InvalidExport('The manifest columns differ from the version 1 columns')
+            throw new UnsupportedExport('The manifest columns differ from the version 1 columns')
         }
     }
 

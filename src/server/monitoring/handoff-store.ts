@@ -1,6 +1,7 @@
 import type { SQL, TransactionSQL } from 'bun'
 
 import type { ExportRow, RowKind } from './handoff-format.ts'
+import type { AbortReason } from './platform.ts'
 
 export const handoffKey = 'handoff.monitoring'
 
@@ -13,17 +14,43 @@ export const handoffKey = 'handoff.monitoring'
  * - `committed`: the platform transferred ownership. From here on the engine runs and incidents
  *   are published, and the import never runs again.
  * - `failed`: the export does not match the format or the app's limits. Nothing of it was kept.
- *   The platform keeps built-in monitoring paused until the installation is removed, so the app
- *   stays idle and looks again when the platform offers another export.
+ *   With `detail.abort` the platform has not yet been told that the app refuses it, and the abort
+ *   is repeated under the same key until the platform confirms. Without it the platform committed
+ *   a handoff this app did not import: nothing can be given back and the app stays idle.
+ * - `refused`: the platform confirmed the abort for `digest`, so built-in monitoring owns the
+ *   domain again. The engine stays frozen. The same digest is never read again, and another one is
+ *   looked at only after a pause, so that an export that stays invalid does not loop.
  *
  * No record means that the app has not started the handoff.
  */
 export interface HandoffRecord {
-    phase: 'imported' | 'committed' | 'failed'
+    phase: 'imported' | 'committed' | 'failed' | 'refused'
     digest: string | null
-    /** What the import read, or why it failed. Never values of rows. */
+    /** What the import read, or why it failed or was refused. Never values of rows. */
     detail: Record<string, unknown>
     at: string
+}
+
+/** What the platform is told when the app refuses an export. It never holds a value of a row. */
+export interface AbortInput {
+    reason: AbortReason
+    detail: string | undefined
+}
+
+/** The abort the record keeps, repeated unchanged until the platform confirms it. */
+export function recordedAbort(record: HandoffRecord | null): AbortInput | undefined {
+    if (record?.phase !== 'failed' && record?.phase !== 'refused') return undefined
+    const { abort } = record.detail as { abort?: { reason?: unknown; detail?: unknown } }
+    if (
+        typeof abort?.reason !== 'string' ||
+        !['invalidExport', 'unsupportedFormat', 'importFailed', 'other'].includes(abort.reason)
+    ) {
+        return undefined
+    }
+    return {
+        reason: abort.reason as AbortReason,
+        detail: typeof abort.detail === 'string' ? abort.detail : undefined,
+    }
 }
 
 type Executor = SQL | TransactionSQL
@@ -35,7 +62,12 @@ export async function readHandoffRecord(executor: Executor): Promise<HandoffReco
     const { phase } = value
     // A record that names no known phase must never read as "not started": the next import would
     // discard rows it believes it wrote itself.
-    if (phase !== 'imported' && phase !== 'committed' && phase !== 'failed') {
+    if (
+        phase !== 'imported' &&
+        phase !== 'committed' &&
+        phase !== 'failed' &&
+        phase !== 'refused'
+    ) {
         throw new Error('The handoff record is unreadable')
     }
     return {

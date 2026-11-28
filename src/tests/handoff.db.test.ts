@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test'
+import { expect, mock, test } from 'bun:test'
 
 import type { SQL } from 'bun'
 
@@ -6,10 +6,10 @@ import { buildMonitoringExport } from '../../scripts/dev/monitoring-export.ts'
 import { replaceHandoffExport } from '../../scripts/dev/platform-state.ts'
 import { createCheckStore } from '../server/monitoring/checks.ts'
 import { createHandoff } from '../server/monitoring/handoff.ts'
-import { readHandoffRecord } from '../server/monitoring/handoff-store.ts'
+import { readHandoffRecord, writeHandoffRecord } from '../server/monitoring/handoff-store.ts'
 import { createHostStore } from '../server/monitoring/hosts.ts'
 import { createPolicyStore } from '../server/monitoring/policies.ts'
-import type { PlatformPorts } from '../server/monitoring/platform.ts'
+import { abortKey, type PlatformPorts } from '../server/monitoring/platform.ts'
 import { isFrozen } from '../server/monitoring/state.ts'
 import { adminUrl } from './support/database.ts'
 import {
@@ -22,7 +22,7 @@ import {
 import { withDefaults } from '../lib/monitoring/settings.ts'
 
 const linuxDatabaseTest = test.skipIf(process.platform !== 'linux' || !adminUrl)
-const quick = { transient: 5, transientMax: 20, unavailable: 20, failed: 50 }
+const quick = { transient: 5, transientMax: 20, unavailable: 20, failed: 50, refused: 60_000 }
 
 function utc(column: string) {
     return `to_char(${column} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`
@@ -73,12 +73,16 @@ async function counts(sql: SQL) {
     return [result.policies.length, result.observations.length, result.incidents.length]
 }
 
-function newHandoff(harness: HandoffHarness, ports: PlatformPorts = harness.ports) {
+function newHandoff(
+    harness: HandoffHarness,
+    ports: PlatformPorts = harness.ports,
+    delays: Parameters<typeof createHandoff>[0]['delays'] = quick,
+) {
     const events: string[] = []
     const handoff = createHandoff({
         sql: harness.sql,
         ports,
-        delays: quick,
+        delays,
         log: (event) => events.push(event),
     })
     return { handoff, events }
@@ -354,74 +358,153 @@ linuxDatabaseTest(
     30_000,
 )
 
-/** Exports the format or the database refuses, each with where it breaks. */
+/**
+ * Exports the format or the database refuses, each with where it breaks and the reason the app
+ * gives the platform. Every domain is a canary: the abort detail must never carry a value.
+ */
 function brokenExports() {
     const withParts = (change: (parts: Record<string, any>[]) => void) => {
         const parts = buildMonitoringExport(exportRows(), 3) as Record<string, any>[]
+        for (const part of parts) {
+            if (part.kind !== 'policies') continue
+            for (const row of part.rows) row[2] = 'canary-secret.example.net'
+        }
         change(parts)
         return parts
     }
     const kindParts = (parts: Record<string, any>[], kind: string) =>
         parts.filter((part) => part.kind === kind)
     return {
-        'an end part that counts another number of rows': withParts((parts) => {
-            parts.at(-1)!.counts.observations += 1
-        }),
-        'a column the database refuses after all rows were stored': withParts((parts) => {
-            const last = kindParts(parts, 'incidents').at(-1)!
-            last.rows[0][6] = 'expected_status'
-        }),
-        'an observation of a policy that is not in the export': withParts((parts) => {
-            kindParts(parts, 'observations')[0]!.rows[0][1] = '01900000-0000-7000-8000-00000000dead'
-        }),
-        'a second open outage of one policy': withParts((parts) => {
-            const incidents = kindParts(parts, 'incidents').at(-1)!
-            const copy = [...incidents.rows.find((row: unknown[]) => row[8] === null)]
-            copy[0] = '01900000-0000-7000-8000-0000000000b9'
-            incidents.rows.push(copy)
-            parts.at(-1)!.counts.incidents += 1
-        }),
-        'a manifest of another version': withParts((parts) => {
-            parts[0]!.version = 2
-        }),
-        'no end part': withParts((parts) => {
-            parts.pop()
-        }),
+        'an end part that counts another number of rows': {
+            reason: 'invalidExport',
+            parts: withParts((parts) => {
+                parts.at(-1)!.counts.observations += 1
+            }),
+        },
+        'a column the database refuses after all rows were stored': {
+            reason: 'invalidExport',
+            parts: withParts((parts) => {
+                const last = kindParts(parts, 'incidents').at(-1)!
+                last.rows[0][6] = 'expected_status'
+            }),
+        },
+        'an observation of a policy that is not in the export': {
+            reason: 'invalidExport',
+            parts: withParts((parts) => {
+                kindParts(parts, 'observations')[0]!.rows[0][1] =
+                    '01900000-0000-7000-8000-00000000dead'
+            }),
+        },
+        'a second open outage of one policy': {
+            reason: 'invalidExport',
+            parts: withParts((parts) => {
+                const incidents = kindParts(parts, 'incidents').at(-1)!
+                const copy = [...incidents.rows.find((row: unknown[]) => row[8] === null)]
+                copy[0] = '01900000-0000-7000-8000-0000000000b9'
+                incidents.rows.push(copy)
+                parts.at(-1)!.counts.incidents += 1
+            }),
+        },
+        'a manifest of another version': {
+            reason: 'unsupportedFormat',
+            parts: withParts((parts) => {
+                parts[0]!.version = 2
+            }),
+        },
+        'a manifest of another format': {
+            reason: 'unsupportedFormat',
+            parts: withParts((parts) => {
+                parts[0]!.format = 'rentnerproxy.dns'
+            }),
+        },
+        'manifest columns this app does not know': {
+            reason: 'unsupportedFormat',
+            parts: withParts((parts) => {
+                parts[0]!.columns.policies = [...parts[0]!.columns.policies, 'extra']
+            }),
+        },
+        'no end part': {
+            reason: 'invalidExport',
+            parts: withParts((parts) => {
+                parts.pop()
+            }),
+        },
     }
 }
 
-for (const [name, parts] of Object.entries(brokenExports())) {
+/** The platform's limits on an abort detail, plus: no value of the export in it. */
+function expectCleanDetail(detail: string | undefined) {
+    expect(detail).toBeString()
+    expect(detail).toMatch(/^[\x20-\x7e]{1,500}$/u)
+    expect(detail).not.toMatch(/canary|secret|example\.net/iu)
+}
+
+for (const [name, { parts, reason }] of Object.entries(brokenExports())) {
     linuxDatabaseTest(
-        `An export with ${name} is not imported, not committed and leaves no row`,
+        `An export with ${name} is refused with ${reason}: aborted once, never imported or committed`,
         async () => {
             await withHandoffHarness({ handoff: { parts } }, async (harness) => {
                 const { sql, state } = harness
                 const { handoff, events } = newHandoff(harness)
                 await handoff.prepare()
-                expect(await handoff.step()).toBe('failed')
+                expect(await handoff.step()).toBe('refused')
                 expect(await counts(sql)).toEqual([0, 0, 0])
                 expect(await outbox(sql)).toEqual([])
-                expect(await readHandoffRecord(sql)).toMatchObject({
-                    phase: 'failed',
-                    digest: state.handoff.digest,
-                })
-                // The platform is never asked to retire built-in monitoring, and the app idles.
+                const { digest } = state.handoff
+                // The platform was told once, with the reason, and took the domain back.
+                expect(state.calls.get('abortLegacyHandoff')).toBe(1)
+                expect(state.handoff.aborts).toEqual([
+                    { digest, reason, detail: expect.any(String) },
+                ])
+                expectCleanDetail(state.handoff.aborts[0]!.detail)
+                expect(state.handoff.owner).toBe('platform')
+                expect(state.handoff.refusal?.reason).toBe(reason)
                 expect(state.handoff.commits).toBe(0)
-                expect(state.handoff.owner).toBe('exported')
+                // The refusal is on record, and the engine stays frozen: the platform checks again.
+                expect(await readHandoffRecord(sql)).toMatchObject({
+                    phase: 'refused',
+                    digest,
+                    detail: { abort: { reason } },
+                })
                 expect(await isFrozen(sql)).toBe(true)
                 expect(events).toContain('handoff.failed')
+                expect(events).toContain('handoff.refused')
 
-                // The same export fails the same way without reading a part again.
+                // Looking again inside the pause begins nothing, reads nothing, aborts nothing.
                 const reads = state.handoff.partReads.length
-                expect(await handoff.step()).toBe('failed')
+                expect(await handoff.step()).toBe('refused')
+                expect(state.handoff.begins).toBe(1)
                 expect(state.handoff.partReads.length).toBe(reads)
+                expect(state.calls.get('abortLegacyHandoff')).toBe(1)
 
-                // Once the platform returns the domain and exports valid state, the app takes it.
-                state.handoff.owner = 'platform'
+                // After the pause the same export is fenced again, but never read again: it is
+                // refused under the same key without a second import.
+                const later = newHandoff(harness, harness.ports, { ...quick, refused: 0 })
+                await later.handoff.prepare()
+                expect(await later.handoff.step()).toBe('refused')
+                expect(state.handoff.begins).toBe(2)
+                expect(state.handoff.partReads.length).toBe(reads)
+                expect(state.handoff.aborts).toHaveLength(2)
+                expect(state.handoff.aborts[1]).toEqual(state.handoff.aborts[0]!)
+                const keys = state.keysSeen
+                    .filter(({ operation }) => operation === 'abortLegacyHandoff')
+                    .map(({ key }) => key)
+                expect(keys).toEqual([abortKey(digest), abortKey(digest)])
+                expect(await counts(sql)).toEqual([0, 0, 0])
+                expect(await isFrozen(sql)).toBe(true)
+                expect(state.handoff.owner).toBe('platform')
+
+                // Another export of the built-in state, with another digest, is imported.
                 replaceHandoffExport(state, { parts: exportParts() })
-                expect(await handoff.step()).toBe('committed')
+                expect(state.handoff.digest).not.toBe(digest)
+                expect(await later.handoff.step()).toBe('committed')
                 expect(await dump(sql)).toEqual(expected())
                 expect(await isFrozen(sql)).toBe(false)
+                expect(await readHandoffRecord(sql)).toMatchObject({
+                    phase: 'committed',
+                    digest: state.handoff.digest,
+                })
+                expect(state.handoff.refusal).toBeNull()
             })
         },
         30_000,
@@ -429,7 +512,253 @@ for (const [name, parts] of Object.entries(brokenExports())) {
 }
 
 linuxDatabaseTest(
-    'Rows the app already holds are never replaced or deleted by an import',
+    'An abort that fails is repeated under the same key, from the record, after a restart',
+    async () => {
+        await withHandoffHarness(
+            { handoff: { parts: brokenExports()['no end part'].parts } },
+            async (harness) => {
+                const { sql, core, state } = harness
+                const first = newHandoff(harness)
+                await first.handoff.prepare()
+                core.failOperation('abortLegacyHandoff', { status: 500 })
+                await expect(first.handoff.step()).rejects.toThrow()
+                // The refusal is on record and still to be told; the platform holds the export.
+                const { digest } = state.handoff
+                expect(await readHandoffRecord(sql)).toMatchObject({
+                    phase: 'failed',
+                    digest,
+                    detail: { abort: { reason: 'invalidExport' } },
+                })
+                expect(state.handoff.owner).toBe('exported')
+                expect(state.handoff.aborts).toEqual([])
+                expect(await isFrozen(sql)).toBe(true)
+                const reads = state.handoff.partReads.length
+
+                // A new process reads the record, not the export, and aborts under the same key.
+                const restarted = newHandoff(harness)
+                await restarted.handoff.prepare()
+                expect(await restarted.handoff.step()).toBe('refused')
+                expect(state.handoff.partReads.length).toBe(reads)
+                expect(state.handoff.aborts).toHaveLength(1)
+                expect(state.handoff.owner).toBe('platform')
+                const keys = state.keysSeen
+                    .filter(({ operation }) => operation === 'abortLegacyHandoff')
+                    .map(({ key }) => key)
+                expect(keys).toEqual([abortKey(digest), abortKey(digest)])
+                expect(await readHandoffRecord(sql)).toMatchObject({ phase: 'refused', digest })
+                expect(await isFrozen(sql)).toBe(true)
+            },
+        )
+    },
+    30_000,
+)
+
+linuxDatabaseTest(
+    'A lost answer to the abort is not aborted again: the platform already has the domain back',
+    async () => {
+        await withHandoffHarness(
+            { handoff: { parts: brokenExports()['no end part'].parts } },
+            async (harness) => {
+                const { sql, state } = harness
+                const lossy: PlatformPorts = {
+                    ...harness.ports,
+                    async abortHandoff(digest, reason, detail, signal) {
+                        await harness.ports.abortHandoff(digest, reason, detail, signal)
+                        throw new Error('The answer never arrived')
+                    },
+                }
+                const first = newHandoff(harness, lossy)
+                await first.handoff.prepare()
+                await expect(first.handoff.step()).rejects.toThrow('never arrived')
+                expect(state.handoff.owner).toBe('platform')
+                expect(await readHandoffRecord(sql)).toMatchObject({ phase: 'failed' })
+
+                const restarted = newHandoff(harness)
+                await restarted.handoff.prepare()
+                expect(await restarted.handoff.step()).toBe('refused')
+                // The platform's own refusal confirmed it: no second abort, no new export.
+                expect(state.calls.get('abortLegacyHandoff')).toBe(1)
+                expect(state.handoff.begins).toBe(1)
+                expect(await readHandoffRecord(sql)).toMatchObject({ phase: 'refused' })
+                expect(await isFrozen(sql)).toBe(true)
+            },
+        )
+    },
+    30_000,
+)
+
+linuxDatabaseTest(
+    'The refusal stands across restarts: the same export is not looked at again within the pause',
+    async () => {
+        await withHandoffHarness(
+            { handoff: { parts: brokenExports()['no end part'].parts } },
+            async (harness) => {
+                const { sql, state } = harness
+                const first = newHandoff(harness)
+                await first.handoff.prepare()
+                expect(await first.handoff.step()).toBe('refused')
+                for (let restart = 0; restart < 3; restart += 1) {
+                    const next = newHandoff(harness)
+                    // oxlint-disable-next-line no-await-in-loop -- One restart after the other.
+                    await next.handoff.prepare()
+                    // oxlint-disable-next-line no-await-in-loop -- One restart after the other.
+                    expect(await next.handoff.step()).toBe('refused')
+                }
+                expect(state.handoff.begins).toBe(1)
+                expect(state.calls.get('abortLegacyHandoff')).toBe(1)
+                expect(await isFrozen(sql)).toBe(true)
+            },
+        )
+    },
+    30_000,
+)
+
+linuxDatabaseTest(
+    'The loop refuses an invalid export once and then waits instead of looping',
+    async () => {
+        await withHandoffHarness(
+            { handoff: { parts: brokenExports()['no end part'].parts } },
+            async (harness) => {
+                const { sql, state } = harness
+                const { handoff } = newHandoff(harness)
+                await handoff.prepare()
+                handoff.start()
+                try {
+                    const deadline = Date.now() + 10_000
+                    while (state.handoff.aborts.length === 0 && Date.now() < deadline) {
+                        // oxlint-disable-next-line no-await-in-loop -- Poll until the abort.
+                        await Bun.sleep(10)
+                    }
+                    await Bun.sleep(400)
+                    expect(state.handoff.aborts).toHaveLength(1)
+                    expect(state.handoff.begins).toBe(1)
+                    expect(state.calls.get('getLegacyHandoff') ?? 0).toBeLessThanOrEqual(2)
+                    expect(await isFrozen(sql)).toBe(true)
+                } finally {
+                    await handoff.stop()
+                }
+            },
+        )
+    },
+    30_000,
+)
+
+/** The platform changes under the abort: what the app does with each answer. */
+linuxDatabaseTest(
+    'A handoff the platform already committed is never undone: the app stays frozen',
+    async () => {
+        await withHandoffHarness(
+            { handoff: { parts: brokenExports()['no end part'].parts } },
+            async (harness) => {
+                const { sql, core, state } = harness
+                const { handoff } = newHandoff(harness)
+                await handoff.prepare()
+                core.failOperation('abortLegacyHandoff', {
+                    status: 409,
+                    code: 'handoffCommitted',
+                })
+                // Nothing was imported, so the committed state cannot be run: no thaw.
+                expect(await handoff.step()).toBe('failed')
+                expect(await readHandoffRecord(sql)).toMatchObject({
+                    phase: 'failed',
+                    detail: { reason: 'committedWithoutImport' },
+                })
+                expect(await isFrozen(sql)).toBe(true)
+                expect(state.calls.get('abortLegacyHandoff')).toBe(1)
+                // The failure is final: another look aborts nothing.
+                state.handoff.owner = 'committed'
+                expect(await handoff.step()).toBe('failed')
+                expect(state.calls.get('abortLegacyHandoff')).toBe(1)
+            },
+        )
+    },
+    30_000,
+)
+
+linuxDatabaseTest(
+    'A handoff committed with this very export is finished locally when the abort learns of it',
+    async () => {
+        await withHandoffHarness({ handoff: { parts: exportParts() } }, async (harness) => {
+            const { sql, state } = harness
+            // Another process of the installation imported and committed this digest after this
+            // one began to refuse it, so the platform answers handoffCommitted.
+            const racing: PlatformPorts = {
+                ...harness.ports,
+                async abortHandoff(digest, reason, detail, signal) {
+                    await harness.ports.commitHandoff(digest, signal)
+                    await sql.begin(async (transaction) => {
+                        await writeHandoffRecord(transaction, {
+                            phase: 'imported',
+                            digest,
+                            detail: { policies: 0 },
+                        })
+                    })
+                    await harness.ports.abortHandoff(digest, reason, detail, signal)
+                },
+            }
+            // The import of this app fails on a pre-existing row, so that it refuses the export.
+            await createHostStore(sql).upsertHosts(
+                [
+                    {
+                        hostId: 'host-local',
+                        hostname: 'local.example.net',
+                        enabled: true,
+                        domains: ['local.example.net'],
+                        revision: 'r1',
+                        probeRevision: 'a'.repeat(64),
+                    },
+                ],
+                new Date(),
+            )
+            await createPolicyStore(sql).savePolicy({
+                hostId: 'host-local',
+                expectedVersion: null,
+                settings: withDefaults({ domain: 'local.example.net', enabled: true }),
+            })
+            const { handoff } = newHandoff(harness, racing)
+            await handoff.prepare()
+            expect(await handoff.step()).toBe('committed')
+            expect(state.handoff.owner).toBe('committed')
+            expect(await readHandoffRecord(sql)).toMatchObject({ phase: 'committed' })
+            expect(await isFrozen(sql)).toBe(false)
+        })
+    },
+    30_000,
+)
+
+linuxDatabaseTest(
+    'An export that was replaced while it is refused is looked at again and imported',
+    async () => {
+        await withHandoffHarness(
+            { handoff: { parts: brokenExports()['no end part'].parts } },
+            async (harness) => {
+                const { sql, state } = harness
+                // The platform fixed another export before the abort arrives: another digest.
+                const replaced: PlatformPorts = {
+                    ...harness.ports,
+                    async abortHandoff(digest, reason, detail, signal) {
+                        const brokenDigest = state.handoff.digest
+                        replaceHandoffExport(state, { parts: exportParts() })
+                        expect(state.handoff.digest).not.toBe(brokenDigest)
+                        await harness.ports.abortHandoff(digest, reason, detail, signal)
+                    },
+                }
+                const { handoff } = newHandoff(harness, replaced)
+                await handoff.prepare()
+                // The abort answers conflict, the app inspects again and imports the new export.
+                expect(await handoff.step()).toBe('committed')
+                expect(await dump(sql)).toEqual(expected())
+                expect(state.handoff.aborts).toEqual([])
+                expect(state.handoff.commits).toBe(1)
+                expect(await isFrozen(sql)).toBe(false)
+            },
+        )
+    },
+    30_000,
+)
+
+linuxDatabaseTest(
+    'An export that cannot be stored is refused with importFailed, and the local rows stay',
     async () => {
         await withHandoffHarness({ handoff: { parts: exportParts() } }, async (harness) => {
             const { sql, state } = harness
@@ -453,34 +782,102 @@ linuxDatabaseTest(
             })
             const { handoff } = newHandoff(harness)
             await handoff.prepare()
-            expect(await handoff.step()).toBe('failed')
+            expect(await handoff.step()).toBe('refused')
             expect(await counts(sql)).toEqual([1, 0, 0])
             expect(state.handoff.commits).toBe(0)
-            // Again, also from the failed record: still no deletion.
-            expect(await handoff.step()).toBe('failed')
+            expect(state.handoff.aborts).toEqual([
+                {
+                    digest: state.handoff.digest,
+                    reason: 'importFailed',
+                    detail: expect.any(String),
+                },
+            ])
+            expectCleanDetail(state.handoff.aborts[0]!.detail)
+            // Again, also from the refused record: still no deletion.
+            expect(await handoff.step()).toBe('refused')
             expect(await counts(sql)).toEqual([1, 0, 0])
+            // The platform checks hosts again, so the app's own due policy is not claimed.
+            await sql`UPDATE app.host_check_policies SET next_check_at = now() - interval '1 second'`
+            expect(await createCheckStore(sql).claimDue(10)).toEqual([])
+            expect(await isFrozen(sql)).toBe(true)
         })
     },
     30_000,
 )
 
 linuxDatabaseTest(
-    'A platform that does not offer the export yet keeps the engine frozen and the app waiting',
+    'A platform without a source for monitoring is not asked to begin, and the engine stays frozen',
     async () => {
         await withHandoffHarness({ handoff: { offered: false } }, async (harness) => {
             const { sql, state } = harness
             const { handoff } = newHandoff(harness)
             await handoff.prepare()
-            await expect(handoff.step()).rejects.toMatchObject({
-                problem: { status: 404 },
-            })
+            expect(await handoff.step()).toBe('waiting')
+            expect(await handoff.step()).toBe('waiting')
+            // The status said so: begin is not probed for a 404.
+            expect(state.calls.get('beginLegacyHandoff')).toBeUndefined()
+            expect(state.calls.get('getLegacyHandoff')).toBe(2)
             expect(await isFrozen(sql)).toBe(true)
             expect(await readHandoffRecord(sql)).toBeNull()
             expect(state.handoff.owner).toBe('platform')
 
+            // Once the platform offers a source, the app takes over.
             state.handoff.offered = true
             expect(await handoff.step()).toBe('committed')
+            expect(state.handoff.begins).toBe(1)
             expect(await isFrozen(sql)).toBe(false)
+        })
+    },
+    30_000,
+)
+
+linuxDatabaseTest(
+    'A fresh installation imports the empty export, commits and thaws the engine',
+    async () => {
+        await withHandoffHarness({ handoff: {} }, async (harness) => {
+            const { sql, state } = harness
+            // No policies: the platform's export is the manifest and the end part.
+            expect(state.handoff.parts).toHaveLength(2)
+            const onCommitted = mock(() => undefined)
+            const handoff = createHandoff({
+                sql,
+                ports: harness.ports,
+                delays: quick,
+                onCommitted,
+            })
+            await handoff.prepare()
+            expect(await isFrozen(sql)).toBe(true)
+            expect(await handoff.step()).toBe('committed')
+            expect(state.handoff.partReads).toEqual([0, 1])
+            expect(state.handoff.commits).toBe(1)
+            expect(state.handoff.aborts).toEqual([])
+            expect(await counts(sql)).toEqual([0, 0, 0])
+            expect(await readHandoffRecord(sql)).toMatchObject({
+                phase: 'committed',
+                detail: { policies: 0, observations: 0, incidents: 0 },
+            })
+            expect(await isFrozen(sql)).toBe(false)
+            expect(onCommitted).toHaveBeenCalledTimes(1)
+            // The app's own policies can be saved now.
+            await createHostStore(sql).upsertHosts(
+                [
+                    {
+                        hostId: 'host-new',
+                        hostname: 'new.example.net',
+                        enabled: true,
+                        domains: ['new.example.net'],
+                        revision: 'r1',
+                        probeRevision: 'a'.repeat(64),
+                    },
+                ],
+                new Date(),
+            )
+            const saved = await createPolicyStore(sql).savePolicy({
+                hostId: 'host-new',
+                expectedVersion: null,
+                settings: withDefaults({ domain: 'new.example.net', enabled: true }),
+            })
+            expect(saved.kind).toBe('saved')
         })
     },
     30_000,

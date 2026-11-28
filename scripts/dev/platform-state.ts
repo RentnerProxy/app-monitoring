@@ -34,6 +34,12 @@ export interface DevIncidentEvent {
     resourceId: string
 }
 
+export interface AbortRecord {
+    digest: string
+    reason: string
+    detail: string | undefined
+}
+
 export interface DevHandoffOptions {
     /** False when the platform has no source for monitoring yet: begin answers 404. */
     offered?: boolean
@@ -63,6 +69,10 @@ export interface DevPlatformState {
         frozenOutages: Map<string, string>
         begins: number
         commits: number
+        /** Aborts that returned the domain to the platform, and what each one said. */
+        aborts: AbortRecord[]
+        /** The last refusal of this installation. A commit clears it. */
+        refusal: { reason: string; at: string } | null
         partReads: number[]
         keys: Map<string, string>
     }
@@ -75,6 +85,8 @@ export interface DevPlatformState {
     notificationsPaused: boolean
     /** Requests by operation name, to prove that a retry did not repeat a change. */
     calls: Map<string, number>
+    /** The idempotency key of every request that carried one, also those that failed. */
+    keysSeen: { operation: string; key: string }[]
 }
 
 /**
@@ -101,6 +113,8 @@ export function createDevPlatformState({
             frozenOutages: new Map(),
             begins: 0,
             commits: 0,
+            aborts: [],
+            refusal: null,
             partReads: [],
             keys: new Map(),
         },
@@ -110,39 +124,55 @@ export function createDevPlatformState({
         faults: [],
         notificationsPaused: false,
         calls: new Map(),
+        keysSeen: [],
     }
 }
 
 const domain = 'monitoring'
 
-type Status =
+type Status = (
     | { domain: typeof domain; state: 'platform' }
     | { domain: typeof domain; state: 'exported'; digest: string; partCount: number }
     | { domain: typeof domain; state: 'committed'; digest: string }
+) & {
+    offered?: boolean
+    refused?: { reason: string; at: string } | null
+}
 
-export function handoffStatus({ handoff }: DevPlatformState): Status {
-    if (handoff.owner === 'exported') {
-        return {
-            domain,
-            state: 'exported',
-            digest: handoff.digest,
-            partCount: handoff.parts.length,
-        }
+/**
+ * The status as the platform answers it. `offered` and `refused` go only to an app that
+ * negotiated platform API 1.1.0: an older reader rejects members it does not know. A recorded
+ * handoff answers begin, so it counts as offered, as does a source that can export.
+ */
+export function handoffStatus({ handoff }: DevPlatformState, reportsAvailability = false): Status {
+    const base: Status =
+        handoff.owner === 'exported'
+            ? {
+                  domain,
+                  state: 'exported',
+                  digest: handoff.digest,
+                  partCount: handoff.parts.length,
+              }
+            : handoff.owner === 'committed'
+              ? { domain, state: 'committed', digest: handoff.digest }
+              : { domain, state: 'platform' }
+    if (!reportsAvailability) return base
+    return {
+        ...base,
+        offered: handoff.owner !== 'platform' || handoff.offered,
+        refused: handoff.owner === 'committed' ? null : handoff.refusal,
     }
-    return handoff.owner === 'committed'
-        ? { domain, state: 'committed', digest: handoff.digest }
-        : { domain, state: 'platform' }
 }
 
 /** Fence the platform and fix the export, or repeat the answer; null without a source. */
-export function beginHandoff(state: DevPlatformState): Status | null {
+export function beginHandoff(state: DevPlatformState, reportsAvailability = false): Status | null {
     const { handoff } = state
     if (handoff.owner === 'platform') {
         if (!handoff.offered) return null
         handoff.owner = 'exported'
         handoff.begins += 1
     }
-    return handoffStatus(state)
+    return handoffStatus(state, reportsAvailability)
 }
 
 export function readHandoffPart(state: DevPlatformState, digest: string, sequence: number) {
@@ -157,13 +187,18 @@ export function readHandoffPart(state: DevPlatformState, digest: string, sequenc
  * Transfer ownership once. The built-in outages that were open at the commit are frozen: only an
  * app incident under the same key and for the same host continues one.
  */
-export function commitHandoff(state: DevPlatformState, digest: string) {
+export function commitHandoff(
+    state: DevPlatformState,
+    digest: string,
+    reportsAvailability = false,
+) {
     const { handoff } = state
     if (handoff.owner === 'platform') return 'missing'
     if (digest !== handoff.digest) return 'conflict'
     if (handoff.owner === 'exported') {
         handoff.owner = 'committed'
         handoff.commits += 1
+        handoff.refusal = null
         const policies = new Map<string, string>()
         for (const part of handoff.parts as { kind?: string; rows?: unknown[][] }[]) {
             if (part.kind === 'policies') {
@@ -180,12 +215,31 @@ export function commitHandoff(state: DevPlatformState, digest: string) {
             }
         }
     }
-    return handoffStatus(state)
+    return handoffStatus(state, reportsAvailability)
 }
 
 /** The platform returns the domain: an abort, as when the installation is removed. */
 export function abortHandoff(state: DevPlatformState) {
     if (state.handoff.owner === 'exported') state.handoff.owner = 'platform'
+}
+
+/**
+ * The app refuses its export, like the platform's abort: only before the commit, only for the
+ * export it was given. Without a handoff there is nothing to undo and nothing is recorded, so a
+ * repeat after a completed abort is no new refusal. The domain returns to the platform.
+ */
+export function refuseHandoff(
+    state: DevPlatformState,
+    record: AbortRecord,
+): 'platform' | 'committed' | 'conflict' {
+    const { handoff } = state
+    if (handoff.owner === 'platform') return 'platform'
+    if (handoff.owner === 'committed') return 'committed'
+    if (handoff.digest !== record.digest) return 'conflict'
+    handoff.owner = 'platform'
+    handoff.aborts.push(record)
+    handoff.refusal = { reason: record.reason, at: new Date().toISOString() }
+    return 'platform'
 }
 
 export type IncidentResult =

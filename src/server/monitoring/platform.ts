@@ -15,11 +15,24 @@ export interface ProbeTarget {
 /** The built-in feature domain this app takes over. It equals the provider profile. */
 export const handoffDomain = 'monitoring'
 
-/** Who owns built-in monitoring, as the active generation of this installation sees it. */
-export type HandoffStatus =
+/** Why the app refuses an export, as the platform records it for administrators. */
+export type AbortReason = ProtocolDocument<'LegacyHandoffAbort'>['reason']
+
+/**
+ * Who owns built-in monitoring, as the active generation of this installation sees it. The
+ * platform sends `offered` and `refused` to an app that negotiated platform API 1.1.0, which this
+ * app requires; a status without them reads as offered, so that begin decides.
+ */
+export type HandoffStatus = (
     | { state: 'platform' }
     | { state: 'exported'; digest: string; partCount: number }
     | { state: 'committed'; digest: string }
+) & {
+    /** Whether begin can export: false while the platform has no source for the domain. */
+    offered?: boolean | undefined
+    /** The last abort of this installation, or null when it never aborted. */
+    refused?: { reason: AbortReason; at: string } | null | undefined
+}
 
 /** What an app asserts about one of its incidents. */
 export type IncidentChange = ProtocolDocument<'AppIncidentChange'>
@@ -37,6 +50,18 @@ export interface PlatformPorts {
      * is open and `committed` afterwards, so the idempotency key never changes.
      */
     beginHandoff(signal: AbortSignal): Promise<Exclude<HandoffStatus, { state: 'platform' }>>
+    /**
+     * Refuse the uncommitted export of this digest and give the domain back, so that built-in
+     * monitoring resumes. The key is stable per digest, so a retry repeats the same abort. The
+     * platform answers 409 `handoffCommitted` for a committed handoff and 409 `conflict` for
+     * another digest.
+     */
+    abortHandoff(
+        digest: string,
+        reason: AbortReason,
+        detail: string | undefined,
+        signal: AbortSignal,
+    ): Promise<void>
     /** One part of the export the digest names. The part is validated by the importer. */
     readHandoffPart(digest: string, sequence: number, signal: AbortSignal): Promise<unknown>
     /** Transfer ownership once every part is imported durably. */
@@ -67,6 +92,11 @@ export class PlatformShapeError extends Error {
 /** The commit key follows the digest: the platform binds a key to the digest it commits. */
 export function commitKey(digest: string) {
     return `monitoring-handoff-commit-${digest.slice(0, 32)}`
+}
+
+/** The abort key follows the digest: the platform binds a key to the digest and the reason. */
+export function abortKey(digest: string) {
+    return `monitoring-handoff-abort-${digest.slice(0, 32)}`
 }
 
 export function createPlatformPorts(client: PlatformClient): PlatformPorts {
@@ -138,6 +168,18 @@ export function createPlatformPorts(client: PlatformClient): PlatformPorts {
             })
             if (result.state !== 'committed' || result.digest !== digest) {
                 throw new PlatformShapeError('The platform did not commit the export')
+            }
+        },
+
+        async abortHandoff(digest, reason, detail, signal) {
+            const result = await client.call('abortLegacyHandoff', {
+                pathParameter: handoffDomain,
+                idempotencyKey: abortKey(digest),
+                body: { digest, reason, ...(detail !== undefined && { detail }) },
+                signal,
+            })
+            if (result.state !== 'platform') {
+                throw new PlatformShapeError('The platform did not return the domain')
             }
         },
 

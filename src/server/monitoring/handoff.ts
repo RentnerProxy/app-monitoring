@@ -12,7 +12,9 @@ import {
     hasMonitoringRows,
     insertRows,
     readHandoffRecord,
+    recordedAbort,
     writeHandoffRecord,
+    type AbortInput,
     type HandoffRecord,
 } from './handoff-store.ts'
 import type { PlatformPorts } from './platform.ts'
@@ -20,7 +22,10 @@ import { frozenKey, isFrozen, setFrozen } from './state.ts'
 
 export interface HandoffDeps {
     sql: SQL
-    ports: Pick<PlatformPorts, 'getHandoff' | 'beginHandoff' | 'readHandoffPart' | 'commitHandoff'>
+    ports: Pick<
+        PlatformPorts,
+        'getHandoff' | 'beginHandoff' | 'readHandoffPart' | 'commitHandoff' | 'abortHandoff'
+    >
     /** The platform transferred ownership and the tables hold the export: publish and run. */
     onCommitted?: () => void
     log?: (event: string, detail?: Record<string, unknown>) => void
@@ -35,12 +40,32 @@ const defaultDelays = {
     transientMax: 60_000,
     /** The platform does not offer the export yet, denies it or holds it for another owner. */
     unavailable: 60_000,
-    /** After a failed import: look again for another export. */
+    /** After a failure the app cannot undo: look again. */
     failed: 300_000,
+    /**
+     * After the platform took a refused export back, built-in monitoring runs again. Look for
+     * another export only after this pause: every look fences built-in monitoring until the app
+     * has either imported or refused it, and an export that stays invalid would repeat that.
+     */
+    refused: 3_600_000,
 }
 
-/** The result of one pass over the handoff. */
-export type HandoffStep = 'committed' | 'failed'
+/**
+ * The result of one pass over the handoff.
+ *
+ * - `committed`: the app owns monitoring.
+ * - `refused`: the app refused the export and the platform took it back; built-in monitoring runs.
+ * - `waiting`: the platform offers no source for monitoring, so nothing was begun.
+ * - `failed`: the platform committed a handoff this app did not import; nothing can be undone.
+ */
+export type HandoffStep = 'committed' | 'failed' | 'refused' | 'waiting'
+
+/** One pass can find that the platform changed under it and ask for another look. */
+type Pass = HandoffStep | 'reinspect'
+const maxPasses = 3
+
+/** The longest detail the platform accepts. */
+const maxDetail = 500
 
 /** The SQLSTATE of a failed statement, in the places Bun reports it. */
 function sqlState(error: unknown) {
@@ -50,14 +75,43 @@ function sqlState(error: unknown) {
 }
 
 /**
- * An export that violates a column type or a constraint is an invalid export, not an outage. The
- * reason names the SQLSTATE and never the values of the row.
+ * Detail the platform shows to administrators: one line of printable ASCII, at most 500 characters.
+ * It names positions and columns and never a value of the export.
  */
-function invalidReason(error: unknown) {
-    if (error instanceof InvalidExport) return error.message
+function oneLine(text: string) {
+    const line = text
+        .replaceAll(/[^\x21-\x7e]+/gu, ' ')
+        .trim()
+        .slice(0, maxDetail)
+    return line === '' ? undefined : line
+}
+
+/** Classes of SQLSTATE that a retry cannot fix: a missing object, a limit, an internal error. */
+const permanentStorageClasses = ['42', '54', '0A', 'XX']
+
+/**
+ * What the app tells the platform when it refuses the export, or undefined for a failure that is
+ * worth another try. A format or constraint violation is an invalid export, an unknown format an
+ * unsupported one, and a storage failure that no retry fixes a failed import. The detail names the
+ * position, the column or the SQLSTATE and never the values of a row.
+ */
+export function refusalOf(error: unknown): AbortInput | undefined {
+    if (error instanceof InvalidExport) {
+        return { reason: error.abortReason, detail: oneLine(error.message) }
+    }
     const state = sqlState(error)
-    return typeof state === 'string' && (state.startsWith('22') || state.startsWith('23'))
-        ? `The database refused a row (SQLSTATE ${state})`
+    if (typeof state !== 'string') return undefined
+    if (state.startsWith('22') || state.startsWith('23')) {
+        return {
+            reason: 'invalidExport',
+            detail: `The database refused a row (SQLSTATE ${state})`,
+        }
+    }
+    return permanentStorageClasses.some((prefix) => state.startsWith(prefix))
+        ? {
+              reason: 'importFailed',
+              detail: `The database could not store the export (SQLSTATE ${state})`,
+          }
         : undefined
 }
 
@@ -75,6 +129,12 @@ function describe(error: unknown) {
  * invalid part leaves no row behind. Only then does the app tell the platform to commit, and only
  * after the commit is recorded does the engine run. Every step can be repeated: the platform
  * returns the same export and the same commit result for a repeated request.
+ *
+ * An export the app cannot use is refused: the app records the refusal, then tells the platform
+ * with `abortLegacyHandoff`, so that built-in monitoring resumes. The engine stays frozen, because
+ * the platform owns monitoring again and a second productive job would count every check twice.
+ * The record keeps the digest and the abort until the platform confirms, so a restart repeats the
+ * same abort under the same key, and the same digest is never read again.
  */
 export function createHandoff(deps: HandoffDeps) {
     const { sql, ports } = deps
@@ -97,18 +157,71 @@ export function createHandoff(deps: HandoffDeps) {
     }
 
     /**
-     * Record that the export cannot be used. What an earlier import of another export left goes
-     * with it, so that a failed record never stands for rows: the tables hold only what the app
-     * held before the handoff, and the import accepts nothing but empty tables.
+     * Record that the export cannot be used, and what is to be told the platform about it. What an
+     * earlier import of another export left goes with it, so that a failed record never stands for
+     * rows: the tables hold only what the app held before the handoff, and the import accepts
+     * nothing but empty tables.
      */
-    async function fail(digest: string | null, reason: string) {
+    async function fail(digest: string | null, reason: string, abort?: AbortInput) {
+        const detail = { reason, ...(abort && { abort }) }
         await sql.begin(async (transaction) => {
             if ((await readHandoffRecord(transaction))?.phase === 'imported') {
                 await discardImport(transaction)
             }
-            await writeHandoffRecord(transaction, { phase: 'failed', digest, detail: { reason } })
+            await writeHandoffRecord(transaction, { phase: 'failed', digest, detail })
         })
         log('handoff.failed', { reason })
+        return detail
+    }
+
+    /**
+     * Tell the platform that the app refuses the export of this digest, repeating what the record
+     * holds under the key of the digest. The record becomes `refused` only once the platform
+     * confirmed, so that a lost answer or a restart repeats the abort. The engine is not thawed.
+     */
+    async function abort(
+        digest: string,
+        detail: HandoffRecord['detail'],
+        input: AbortInput,
+    ): Promise<Pass> {
+        try {
+            await ports.abortHandoff(digest, input.reason, input.detail, signal)
+        } catch (error) {
+            if (error instanceof PlatformApiError && !error.staleGeneration) {
+                // Committing retired the built-in state for good: nothing can be given back.
+                if (error.problem.code === 'handoffCommitted') return reconcileCommitted(digest)
+                // The platform holds another export or owner than the one refused: look again.
+                if (error.problem.code === 'conflict') return 'reinspect'
+            }
+            throw error
+        }
+        await writeHandoffRecord(sql, {
+            phase: 'refused',
+            digest,
+            detail: { ...detail, abort: input },
+        })
+        log('handoff.refused', { reason: input.reason })
+        return 'refused'
+    }
+
+    /**
+     * The platform committed the handoff that the app was refusing. The app finishes locally only
+     * when its own record shows that it imported exactly this export; with nothing imported, the
+     * built-in state is gone and running would lose the history, so the engine stays frozen.
+     */
+    async function reconcileCommitted(digest: string): Promise<Pass> {
+        const record = await readHandoffRecord(sql)
+        if (record?.phase === 'committed') {
+            await prepare()
+            deps.onCommitted?.()
+            return 'committed'
+        }
+        if (record?.phase === 'imported' && record.digest === digest) {
+            await finish(digest, record.detail)
+            return 'committed'
+        }
+        await fail(digest, 'committedWithoutImport')
+        return 'failed'
     }
 
     /**
@@ -127,7 +240,7 @@ export function createHandoff(deps: HandoffDeps) {
             // Only the rows of an earlier import of this handoff are replaced, never other rows.
             if (previous?.phase === 'imported') await discardImport(transaction)
             if (await hasMonitoringRows(transaction)) {
-                throw new InvalidExport('The app already holds monitoring rows')
+                throw new InvalidExport('The app already holds monitoring rows', 'importFailed')
             }
             const reader = createExportReader(PROBE_TIMEOUT_MAX_MS)
             for (let sequence = 0; sequence < partCount; sequence += 1) {
@@ -141,7 +254,10 @@ export function createHandoff(deps: HandoffDeps) {
             const stored = await countRows(transaction)
             for (const kind of ['policies', 'observations', 'incidents'] as const) {
                 if (stored[kind] !== read.counts[kind]) {
-                    throw new InvalidExport(`The stored ${kind} differ from the export`)
+                    throw new InvalidExport(
+                        `The stored ${kind} differ from the export`,
+                        'importFailed',
+                    )
                 }
             }
             await writeHandoffRecord(transaction, {
@@ -165,8 +281,13 @@ export function createHandoff(deps: HandoffDeps) {
         deps.onCommitted?.()
     }
 
-    /** One pass: inspect, begin, import, commit. Throws on a failure that is worth another try. */
-    async function step(): Promise<HandoffStep> {
+    /** Whether the pause after a refusal is over. */
+    function refusalPassed(record: HandoffRecord) {
+        return Date.now() - Date.parse(record.at) >= delays.refused
+    }
+
+    /** One look at the platform: begin, import and commit, or refuse the export and abort. */
+    async function inspect(): Promise<Pass> {
         const record = await readHandoffRecord(sql)
         if (record?.phase === 'committed') {
             await prepare()
@@ -174,35 +295,69 @@ export function createHandoff(deps: HandoffDeps) {
             deps.onCommitted?.()
             return 'committed'
         }
+        const pending = recordedAbort(record)
         let status = await ports.getHandoff(signal)
-        if (status.state === 'platform') status = await ports.beginHandoff(signal)
+        if (status.state === 'platform') {
+            if (record?.phase === 'failed' && pending) {
+                // The platform already has the domain back, whether the abort's answer was lost or
+                // an administrator reset the installation: the refusal stands, and it knows it too.
+                await writeHandoffRecord(sql, {
+                    phase: 'refused',
+                    digest: record.digest,
+                    detail: record.detail,
+                })
+                log('handoff.refused', { reason: pending.reason, platform: status.refused?.reason })
+                return 'refused'
+            }
+            // The platform tells whether it offers a source, so begin is not probed for a 404.
+            if (status.offered === false) return 'waiting'
+            // A refused export is looked at again only after a pause: begin fences built-in
+            // monitoring until the app has imported or refused what it exports.
+            if (record?.phase === 'refused' && !refusalPassed(record)) return 'refused'
+            status = await ports.beginHandoff(signal)
+        }
         if (status.state === 'committed') {
             if (record?.phase === 'imported' && record.digest === status.digest) {
                 await finish(status.digest, record.detail)
                 return 'committed'
             }
             // The platform gave monitoring to this installation without this app's import: its
-            // rows are gone, so running on would lose the history and the open outages.
-            if (record?.phase !== 'failed') await fail(status.digest, 'committedWithoutImport')
+            // rows are gone, so running on would lose the history and the open outages. A refusal
+            // that was waiting for its abort can no longer be told.
+            if (record?.phase !== 'failed' || pending) {
+                await fail(status.digest, 'committedWithoutImport')
+            }
             return 'failed'
         }
         const { digest, partCount } = status
+        // The export of a digest the app refused, now or after a re-begin, is never read again.
+        if (pending && record?.digest === digest) return abort(digest, record.detail, pending)
         if (record?.phase === 'failed' && record.digest === digest) return 'failed'
         let detail = record?.phase === 'imported' && record.digest === digest ? record.detail : null
         if (!detail) {
             try {
                 await importExport(digest, partCount)
             } catch (error) {
-                const reason = invalidReason(error)
-                if (reason === undefined) throw error
-                await fail(digest, reason)
-                return 'failed'
+                const refusal = refusalOf(error)
+                if (!refusal) throw error
+                const failed = await fail(digest, refusal.detail ?? refusal.reason, refusal)
+                return abort(digest, failed, refusal)
             }
             detail = (await readHandoffRecord(sql))?.detail ?? {}
         }
         await ports.commitHandoff(digest, signal)
         await finish(digest, detail)
         return 'committed'
+    }
+
+    /** One pass over the handoff. Throws on a failure that is worth another try. */
+    async function step(): Promise<HandoffStep> {
+        for (let pass = 0; pass < maxPasses; pass += 1) {
+            // oxlint-disable-next-line no-await-in-loop -- Each look follows what the last one changed.
+            const result = await inspect()
+            if (result !== 'reinspect') return result
+        }
+        throw new Error('The handoff keeps changing')
     }
 
     function pause(failures: number, error: unknown) {
@@ -224,7 +379,12 @@ export function createHandoff(deps: HandoffDeps) {
             try {
                 const result = await step()
                 if (result === 'committed') return
-                wait = delays.failed
+                wait =
+                    result === 'refused'
+                        ? delays.refused
+                        : result === 'waiting'
+                          ? delays.unavailable
+                          : delays.failed
             } catch (error) {
                 if (signal.aborted) return
                 // A newer generation owns the installation: nothing here can succeed any more.

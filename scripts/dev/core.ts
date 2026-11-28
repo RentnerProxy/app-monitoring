@@ -16,6 +16,7 @@ import {
     createDevPlatformState,
     handoffStatus,
     readHandoffPart,
+    refuseHandoff,
     removeHostIncidents,
     setIncident,
     type DevPlatformState,
@@ -122,6 +123,8 @@ export function startDevCore({
     state = createDevPlatformState(),
 }: DevCoreOptions) {
     const authorization = Buffer.from('Bearer ' + credential)
+    // The platform sends offered and refused only to an app that negotiated platform API 1.1.0.
+    const reportsAvailability = Bun.semver.satisfies(context.versions.platformApi, '>=1.1.0')
     // Receipts of durable operations live as long as the operations: both are process-local.
     // The incident receipts are part of the platform state and survive a restart of the app.
     const receipts = new Map<string, { fingerprint: string; reply: () => Response }>()
@@ -335,10 +338,10 @@ export function startDevCore({
                     return noContent
                 })
             case 'getLegacyHandoff':
-                return Response.json(handoffStatus(state))
+                return Response.json(handoffStatus(state, reportsAvailability))
             case 'beginLegacyHandoff':
                 return keyed(route, [parameter], () => {
-                    const status = beginHandoff(state)
+                    const status = beginHandoff(state, reportsAvailability)
                     return status
                         ? Response.json(status)
                         : problem(404, 'notFound', 'App resource is unavailable.')
@@ -355,12 +358,28 @@ export function startDevCore({
             case 'commitLegacyHandoff': {
                 const { digest } = parseProtocolDocument('LegacyHandoffCommit', body)
                 return keyed(route, [parameter, digest], () => {
-                    const status = commitHandoff(state, digest)
+                    const status = commitHandoff(state, digest, reportsAvailability)
                     if (status === 'missing') {
                         return problem(404, 'notFound', 'App resource is unavailable.')
                     }
                     if (status === 'conflict') return problem(409, 'conflict', 'Another export.')
                     return Response.json(status)
+                })
+            }
+            case 'abortLegacyHandoff': {
+                const { digest, reason, detail } = parseProtocolDocument('LegacyHandoffAbort', body)
+                // The key binds the whole input: the same key with another reason or detail conflicts.
+                return keyed(route, [parameter, digest, reason, detail ?? ''], () => {
+                    const result = refuseHandoff(state, { digest, reason, detail })
+                    if (result === 'committed') {
+                        return problem(
+                            409,
+                            'handoffCommitted',
+                            'The legacy handoff is already committed.',
+                        )
+                    }
+                    if (result === 'conflict') return problem(409, 'conflict', 'Another export.')
+                    return Response.json(handoffStatus(state, reportsAvailability))
                 })
             }
             case 'setIncident': {
@@ -454,6 +473,8 @@ export function startDevCore({
                 return problem(403, 'scopeDenied', 'App operation is outside the current grant.')
             }
             state.calls.set(name, (state.calls.get(name) ?? 0) + 1)
+            const sentKey = request.headers.get('Idempotency-Key')
+            if (sentKey !== null) state.keysSeen.push({ operation: name, key: sentKey })
             const fault = state.faults.find(
                 (candidate) => candidate.operation === name && candidate.remaining > 0,
             )

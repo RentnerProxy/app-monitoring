@@ -226,3 +226,143 @@ test.skipIf(process.platform !== 'linux' || !adminUrl)(
     },
     120_000,
 )
+
+/** A runtime of the real backend against a disposable app database, cleaned up afterwards. */
+async function withBackend(
+    handoff: Parameters<typeof createDevPlatformState>[0],
+    run: (backend: {
+        state: ReturnType<typeof createDevPlatformState>
+        start: (generation?: number) => Promise<Runtime>
+    }) => Promise<void>,
+) {
+    if (!adminUrl) return
+    const admin = adminUrl
+    const dataDirectory = await mkdtemp(join(tmpdir(), 'monitoring-handoff-test-'))
+    const databaseName = 'test_' + randomBytes(6).toString('hex')
+    const executable = process.env.MONITORING_APP_EXECUTABLE
+    const state = createDevPlatformState(handoff)
+    try {
+        await run({
+            state,
+            start: (generation = 1) =>
+                startDevRuntime({
+                    ...(executable && { executable }),
+                    dataDirectory,
+                    databaseAdminUrl: queryAdminUrl(admin),
+                    databaseName,
+                    hosts: platformHosts,
+                    state,
+                    generation,
+                    ...(generation > 1 && { launcher: 'candidate' as const }),
+                }),
+        })
+    } finally {
+        await dropDevDatabase(admin, databaseName)
+        await rm(dataDirectory, { recursive: true, force: true })
+    }
+}
+
+const savePolicy = (runtime: Runtime) =>
+    operation(runtime, 'save-host-policy', {
+        hostId: 'host-slow',
+        expectedVersion: null,
+        settings: { domain: 'slow.example.net', enabled: true },
+    })
+
+test.skipIf(process.platform !== 'linux' || !adminUrl)(
+    'The real backend aborts an invalid export, stays frozen and does not look again after restarts',
+    async () => {
+        // A valid export without its end part: the app refuses it and tells the platform.
+        const parts = exportParts()
+        parts.pop()
+        await withBackend({ parts }, async ({ state, start }) => {
+            const first = await start()
+            try {
+                await until(() => (state.handoff.aborts.length > 0 ? true : undefined))
+                const [abort] = state.handoff.aborts
+                expect(abort).toMatchObject({
+                    digest: state.handoff.digest,
+                    reason: 'invalidExport',
+                })
+                expect(abort!.detail).toMatch(/^[\x20-\x7e]{1,500}$/u)
+                // The platform owns monitoring again, and the app neither imports nor commits.
+                expect(state.handoff.owner).toBe('platform')
+                expect(state.handoff.refusal).toMatchObject({ reason: 'invalidExport' })
+                expect(state.handoff.commits).toBe(0)
+                await Bun.sleep(1_000)
+                // The engine stays frozen: no policy can be saved, and no host is probed.
+                const frozen = await savePolicy(first)
+                expect(frozen.status).toBe(409)
+                expect(frozen.body).toMatchObject({ code: 'engineFrozen' })
+                expect(first.core.probes).toEqual([])
+                expect(state.calls.get('probeUpstreams')).toBeUndefined()
+                expect(state.handoff.aborts).toHaveLength(1)
+                expect(state.handoff.begins).toBe(1)
+            } finally {
+                await first.stop()
+            }
+
+            // A restart finds the refusal on record: nothing is begun, read or aborted again.
+            const reads = state.handoff.partReads.length
+            const second = await start(2)
+            try {
+                await Bun.sleep(1_500)
+                expect(state.handoff.begins).toBe(1)
+                expect(state.handoff.aborts).toHaveLength(1)
+                expect(state.handoff.partReads.length).toBe(reads)
+                expect((await savePolicy(second)).body).toMatchObject({ code: 'engineFrozen' })
+                expect(second.core.probes).toEqual([])
+            } finally {
+                await second.stop()
+            }
+        })
+    },
+    60_000,
+)
+
+test.skipIf(process.platform !== 'linux' || !adminUrl)(
+    'The real backend imports the empty export of a fresh installation, commits and thaws',
+    async () => {
+        await withBackend({}, async ({ state, start }) => {
+            const runtime = await start()
+            try {
+                await until(() => (state.handoff.commits > 0 ? true : undefined))
+                expect(state.handoff.owner).toBe('committed')
+                expect(state.handoff.aborts).toEqual([])
+                expect(state.handoff.partReads).toEqual([0, 1])
+                // The engine runs: a policy can be saved, and its host is probed.
+                const saved = await until(async () => {
+                    const result = await savePolicy(runtime)
+                    return result.status === 200 ? result : undefined
+                })
+                expect(saved.body.policy.settings).toMatchObject({ domain: 'slow.example.net' })
+                await until(() => (runtime.core.probes.length > 0 ? true : undefined))
+            } finally {
+                await runtime.stop()
+            }
+        })
+    },
+    60_000,
+)
+
+test.skipIf(process.platform !== 'linux' || !adminUrl)(
+    'Without a source for monitoring the real backend does not begin and keeps the engine frozen',
+    async () => {
+        await withBackend({ offered: false }, async ({ state, start }) => {
+            const runtime = await start()
+            try {
+                await until(() =>
+                    (state.calls.get('getLegacyHandoff') ?? 0) > 0 ? true : undefined,
+                )
+                await Bun.sleep(1_000)
+                expect(state.calls.get('beginLegacyHandoff')).toBeUndefined()
+                expect(state.handoff.owner).toBe('platform')
+                expect((await savePolicy(runtime)).body).toMatchObject({ code: 'engineFrozen' })
+                expect(runtime.core.probes).toEqual([])
+            } finally {
+                await runtime.stop()
+            }
+        })
+    },
+    60_000,
+)
