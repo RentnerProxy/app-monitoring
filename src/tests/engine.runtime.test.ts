@@ -112,15 +112,21 @@ test.skipIf(process.platform !== 'linux' || !adminUrl)(
                 expect(invalid.body).toMatchObject({ code: 'invalidRequest', status: 400 })
 
                 for (const id of ['host-app', 'host-down']) {
-                    const saved = await operation(first, 'save-host-policy', {
-                        hostId: id,
-                        expectedVersion: null,
-                        settings: {
-                            domain: `${id.slice(5)}.example.net`,
-                            enabled: true,
-                            intervalSeconds: 30,
-                            failureThreshold: 1,
-                        },
+                    // The engine is frozen until the platform committed the legacy handoff.
+                    const saved = await until(async () => {
+                        const attempt = await operation(first, 'save-host-policy', {
+                            hostId: id,
+                            expectedVersion: null,
+                            settings: {
+                                domain: `${id.slice(5)}.example.net`,
+                                enabled: true,
+                                intervalSeconds: 30,
+                                failureThreshold: 1,
+                            },
+                        })
+                        return attempt.status === 409 && attempt.body.code === 'engineFrozen'
+                            ? undefined
+                            : attempt
                     })
                     expect(saved.status).toBe(200)
                     expect(saved.body.policy).toMatchObject({ availability: 'not_checked' })

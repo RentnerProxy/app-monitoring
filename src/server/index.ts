@@ -24,6 +24,8 @@ async function start(): Promise<void> {
     const sql = process.env.RENTNERPROXY_APP_DATABASE_URL_FILE ? await openAppDatabase() : undefined
     if (sql) await sql`SELECT 1 FROM app.host_check_policies LIMIT 1`
     const service = sql ? createMonitoringService({ sql, platform, log }) : undefined
+    // Built-in monitoring may still run in the platform: no check is recorded until the app owns it.
+    await service?.prepare()
 
     const handler = createHandler({
         appAuthorization,
@@ -53,13 +55,13 @@ async function start(): Promise<void> {
     } finally {
         process.umask(previousMask)
     }
-    service?.scheduler.start()
+    await service?.start()
 
     let stopping: Promise<void> | undefined
     const stop = () => {
         stopping ??= (async () => {
             // Give the leases back before the connections close; the platform drains within seconds.
-            await service?.scheduler.stop().catch(() => undefined)
+            await service?.stop()
             await server.stop(true).catch(() => undefined)
             await sql?.close({ timeout: 1 }).catch(() => undefined)
         })().finally(() => process.exit(0))
