@@ -140,6 +140,8 @@ try {
             await failure.getByRole('button', { name: 'Reload app' }).click()
             await expect(failure).toBeHidden()
             await expect(page.locator('body')).toHaveAttribute('data-generation', '4')
+            // The reloaded frame renders English first, so wait for the retained German context.
+            await expect(frame.locator('html')).toHaveAttribute('lang', 'de')
             await expect(frame.getByRole('heading', { name: 'Monitoring' })).toBeVisible()
             await expect(frame.locator('html')).toHaveAttribute('data-theme', 'light')
             equal(external.length, 0, 'The packaged UI made an external request')
