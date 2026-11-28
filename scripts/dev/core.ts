@@ -9,6 +9,17 @@ import {
 } from '@rentnerproxy/app-contracts'
 
 import { hasJsonContentType, readJson } from '../../src/server/json.ts'
+import {
+    abortHandoff,
+    beginHandoff,
+    commitHandoff,
+    createDevPlatformState,
+    handoffStatus,
+    readHandoffPart,
+    removeHostIncidents,
+    setIncident,
+    type DevPlatformState,
+} from './platform-state.ts'
 
 type PlatformContext = ProtocolDocument<'PlatformContext'>
 interface DurableChange {
@@ -42,6 +53,11 @@ interface DevCoreOptions {
     rejectContext?: boolean
     hosts?: readonly DevHost[]
     probe?: DevProbeScript
+    /**
+     * Who owns built-in monitoring and what the app incidents did. Pass the state of an earlier
+     * stub to simulate a restart of the app against the same platform.
+     */
+    state?: DevPlatformState
 }
 
 interface Route {
@@ -63,6 +79,7 @@ const requiredCapabilities: Partial<Record<HttpOperationName, string>> = {
     probeUpstreams: 'diagnostics.upstream.probe.v2',
     updateOwnedProxyHost: 'proxy.hosts.manage-owned.v1',
     publishNotification: 'notifications.publish.v1',
+    setIncident: 'notifications.incidents.manage.v1',
 }
 const encoder = new TextEncoder()
 
@@ -102,8 +119,11 @@ export function startDevCore({
     rejectContext = false,
     hosts: seeded = [],
     probe: script,
+    state = createDevPlatformState(),
 }: DevCoreOptions) {
     const authorization = Buffer.from('Bearer ' + credential)
+    // Receipts of durable operations live as long as the operations: both are process-local.
+    // The incident receipts are part of the platform state and survive a restart of the app.
     const receipts = new Map<string, { fingerprint: string; reply: () => Response }>()
     const operations = new Map<string, DurableChange>()
     const hosts = new Map<string, { id: string; revision: string; hostname: string }>()
@@ -171,6 +191,19 @@ export function startDevCore({
             return problem(503, 'platformUnavailable', 'Service Unavailable')
         }
         return reply()
+    }
+
+    /** Bind a begin or commit key to its input, as the platform does: another input conflicts. */
+    function keyed(route: Route, input: readonly string[], apply: () => Response) {
+        const id = route.name + ':' + route.idempotencyKey
+        const fingerprint = JSON.stringify(input)
+        const bound = state.handoff.keys.get(id)
+        if (bound !== undefined && bound !== fingerprint) {
+            return problem(409, 'idempotencyConflict', 'Idempotency key was reused.')
+        }
+        const response = apply()
+        if (response.ok) state.handoff.keys.set(id, fingerprint)
+        return response
     }
 
     /** Advance accepted work one step per read, like a platform worker would. */
@@ -301,6 +334,62 @@ export function startDevCore({
                     publishEvent(type, context.installationId, { payload: body })
                     return noContent
                 })
+            case 'getLegacyHandoff':
+                return Response.json(handoffStatus(state))
+            case 'beginLegacyHandoff':
+                return keyed(route, [parameter], () => {
+                    const status = beginHandoff(state)
+                    return status
+                        ? Response.json(status)
+                        : problem(404, 'notFound', 'App resource is unavailable.')
+                })
+            case 'readLegacyHandoffPart': {
+                const { digest, sequence } = parseProtocolDocument('LegacyHandoffPartRequest', body)
+                const part = readHandoffPart(state, digest, sequence)
+                if (part === 'missing') {
+                    return problem(404, 'notFound', 'App resource is unavailable.')
+                }
+                if (part === 'conflict') return problem(409, 'conflict', 'The export was replaced.')
+                return Response.json(part)
+            }
+            case 'commitLegacyHandoff': {
+                const { digest } = parseProtocolDocument('LegacyHandoffCommit', body)
+                return keyed(route, [parameter, digest], () => {
+                    const status = commitHandoff(state, digest)
+                    if (status === 'missing') {
+                        return problem(404, 'notFound', 'App resource is unavailable.')
+                    }
+                    if (status === 'conflict') return problem(409, 'conflict', 'Another export.')
+                    return Response.json(status)
+                })
+            }
+            case 'setIncident': {
+                const change = parseProtocolDocument('AppIncidentChange', body)
+                const id = name + ':' + route.idempotencyKey
+                const fingerprint = JSON.stringify([parameter, change])
+                const receipt = state.receipts.get(id)
+                if (receipt) {
+                    return receipt.fingerprint === fingerprint
+                        ? receipt.reply()
+                        : problem(409, 'idempotencyConflict', 'Idempotency key was reused.')
+                }
+                const result = setIncident(
+                    state,
+                    parameter,
+                    change,
+                    (hostId) => listed.has(hostId) || hosts.has(hostId),
+                )
+                if (!result.ok) return problem(result.status, result.code, result.title)
+                // Nothing is recorded while notifications are paused, so a repeat applies later.
+                if (!state.notificationsPaused) {
+                    state.receipts.set(id, { fingerprint, reply: noContent })
+                }
+                if (dropNextResponse) {
+                    dropNextResponse = false
+                    return problem(503, 'platformUnavailable', 'Service Unavailable')
+                }
+                return noContent()
+            }
             case 'updateOwnedProxyHost':
                 return once(route, () => {
                     const entry: DurableChange = {
@@ -364,6 +453,17 @@ export function startDevCore({
             if (required && !granted(required)) {
                 return problem(403, 'scopeDenied', 'App operation is outside the current grant.')
             }
+            state.calls.set(name, (state.calls.get(name) ?? 0) + 1)
+            const fault = state.faults.find(
+                (candidate) => candidate.operation === name && candidate.remaining > 0,
+            )
+            if (fault) {
+                if (fault.skip > 0) fault.skip -= 1
+                else {
+                    fault.remaining -= 1
+                    return problem(fault.status, fault.code, 'Injected failure')
+                }
+            }
             const idempotencyKey = request.headers.get('Idempotency-Key') ?? undefined
             let body: unknown
             try {
@@ -396,6 +496,29 @@ export function startDevCore({
         },
         removeHost(id: string) {
             listed.delete(id)
+            removeHostIncidents(state, id)
+        },
+        /** The grant stops covering a host that still exists: its incidents are not touched. */
+        unlistHost(id: string) {
+            listed.delete(id)
+        },
+        /** The platform state that outlives this stub: handoff, incidents and what they notified. */
+        state,
+        /** The domain returns to the platform, as when the installation is removed. */
+        abortHandoff() {
+            abortHandoff(state)
+        },
+        /** Fail calls of an operation with a problem, after letting some calls through. */
+        failOperation(
+            operation: HttpOperationName,
+            { status = 503, code = 'platformUnavailable', times = 1, skip = 0 } = {},
+        ) {
+            state.faults.push({ operation, status, code, skip, remaining: times })
+        },
+        /** Notifications are paused after a restore: the platform keeps no open incident. */
+        setNotificationsPaused(paused: boolean) {
+            state.notificationsPaused = paused
+            if (paused) state.incidents.clear()
         },
         /** Replace how probes are answered. */
         setProbe(next: DevProbeScript | undefined) {

@@ -20,15 +20,25 @@
     "providers": ["monitoring"],
     "capabilities": [
         { "id": "proxy.hosts.read.v1", "scope": "proxyHosts" },
-        { "id": "diagnostics.upstream.probe.v2", "scope": "proxyHosts" }
+        { "id": "diagnostics.upstream.probe.v2", "scope": "proxyHosts" },
+        { "id": "notifications.incidents.manage.v1", "scope": "installation" }
+    ],
+    "incidentCategories": [
+        { "id": "host-availability", "name": "Host availability", "resource": "proxyHost" }
     ],
     "permissions": ["monitoring-read", "monitoring-write"],
     "data": {
-        "targetVersion": 1,
-        "readVersions": [1],
-        "writeVersions": [1],
+        "targetVersion": 3,
+        "readVersions": [1, 2, 3],
+        "writeVersions": [3],
         "migrations": [
-            { "fromVersion": 0, "toVersion": 1, "path": "migrations/0001-monitoring.sql" }
+            { "fromVersion": 0, "toVersion": 1, "path": "migrations/0001-monitoring.sql" },
+            { "fromVersion": 1, "toVersion": 2, "path": "migrations/0002-handoff-incidents.sql" },
+            {
+                "fromVersion": 2,
+                "toVersion": 3,
+                "path": "migrations/0003-incident-reassertions.sql"
+            }
         ]
     },
     "resources": {
