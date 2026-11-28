@@ -60,8 +60,9 @@ test('Malformed keys make the whole context invalid, like a malformed theme', ()
         theme: 'dark',
         permissionKeys: ['monitoring-read'],
     })
-    expect(readHostContext({ ...context, permissionKeys: ['monitoring-write', 'monitoring-read'] }))
-        .toBeUndefined()
+    expect(
+        readHostContext({ ...context, permissionKeys: ['monitoring-write', 'monitoring-read'] }),
+    ).toBeUndefined()
     expect(readHostContext({ ...context, permissionKeys: null })).toBeUndefined()
     expect(readHostContext({ ...context, theme: 'blue' })).toBeUndefined()
     expect(readHostContext({ ...context, type: 'connected' })).toBeUndefined()
