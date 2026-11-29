@@ -25,22 +25,29 @@ const probe = (target: { domain: string }) =>
               failure: { stage: 'upstream', code: 'upstream_unreachable' },
           }
         : undefined
+const shutdown = new AbortController()
 const stopped = Promise.withResolvers<void>()
-const stop = () => stopped.resolve()
+const stop = () => {
+    shutdown.abort()
+    stopped.resolve()
+}
 process.once('SIGINT', stop)
 process.once('SIGTERM', stop)
 
 try {
     await buildUi(uiDirectory)
+    shutdown.signal.throwIfAborted()
+    // The host startup stops what it already started when the signal aborts.
     const host = await startDevHost(
         fixtures
-            ? { uiDirectory, fixtures }
+            ? { uiDirectory, fixtures, signal: shutdown.signal }
             : {
                   uiDirectory,
                   dataDirectory: join(root, '.app-dev/data'),
                   ...(databaseAdminUrl && { databaseAdminUrl }),
                   hosts,
                   probe,
+                  signal: shutdown.signal,
               },
     )
     try {
@@ -50,6 +57,9 @@ try {
     } finally {
         await host.stop()
     }
+} catch (error) {
+    // A stop before the host started ends the launcher without starting it.
+    if (error !== shutdown.signal.reason) throw error
 } finally {
     process.removeListener('SIGINT', stop)
     process.removeListener('SIGTERM', stop)

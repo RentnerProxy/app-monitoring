@@ -8,6 +8,7 @@ Official RentnerProxy app that watches the availability of proxy host upstreams,
 - One scheduler per process batches due checks into at most 32 probes per request, pauses with jitter when the platform is busy, limits the probe budget or is unavailable, lists the hosts again when one was removed, disabled or lost its domain, and stops all work when a newer generation replaced the process.
 - Classifies each probe result exactly like built-in monitoring (see `src/lib/monitoring/classify.ts`, tested against the SDK's upstream probe fixtures) and advances the state with the same thresholds (`src/lib/monitoring/state.ts`).
 - Serves the `monitoring` provider, which reports one sample per monitored host with its state (`healthy`, `unhealthy`, `unknown` or `stale`) and latency, and four operations for the overview, a host policy and a host's samples and outages (`api/openapi.json`).
+- Every app operation carries an `Idempotency-Key`, and the platform may deliver the same request again, for example after a lost response. `save-host-policy` is safe to repeat: saving the settings that are already stored changes nothing, and any other change needs the current `expectedVersion`. An operation whose repeat would change state again, such as one that appends, counts or sends something, must store each key with its result in the same transaction as the change and answer a repeat with the stored result.
 - Brings the views and actions of built-in monitoring to its UI, in the eight platform languages and with the platform's wording.
 
 ## UI
