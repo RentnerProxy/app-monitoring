@@ -22,6 +22,8 @@ interface DevHostOptions {
     probe?: DevProbeScript
     databaseName?: string
     port?: number
+    /** Cancel the startup: the app is not started, or is stopped again. */
+    signal?: AbortSignal
 }
 
 /** The permission keys of the app a user of the stub holds, as the platform grants them. */
@@ -186,6 +188,7 @@ export async function startDevHost({
     probe,
     databaseName,
     port = 0,
+    signal,
 }: DevHostOptions) {
     for (const filename of assets.keys()) {
         if (!(await Bun.file(join(uiDirectory, filename)).exists())) {
@@ -217,6 +220,7 @@ export async function startDevHost({
                   ...(hosts && { hosts }),
                   ...(probe && { probe }),
                   ...(databaseName && { databaseName }),
+                  ...(signal && { signal }),
               })
     const generation = runtime?.generation ?? 1
 
