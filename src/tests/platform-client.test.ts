@@ -261,10 +261,27 @@ linuxTest('A change whose body arrives after a supersede does not apply', () =>
             }),
             signal: AbortSignal.timeout(5_000),
         })
-        // Supersede only once the stub passed its first generation check and reads the body.
-        while (core.bodyReads() === 0) await Bun.sleep(5)
-        core.supersede()
-        rest.resolve()
+        let settled = false
+        void response.then(
+            () => (settled = true),
+            () => (settled = true),
+        )
+        try {
+            // Supersede only once the stub passed its first generation check and reads the body.
+            const deadline = performance.now() + 3_000
+            while (core.bodyReads() === 0 && !settled && performance.now() < deadline) {
+                await Bun.sleep(5)
+            }
+            if (core.bodyReads() === 0) {
+                // A request that ended early shows its own failure.
+                if (settled) await response
+                throw new Error('The stub did not start to read the request body')
+            }
+            core.supersede()
+        } finally {
+            // The paused body always finishes, also when the wait failed.
+            rest.resolve()
+        }
         const stale = await response
         expect(stale.status).toBe(412)
         expect(await stale.json()).toMatchObject({ status: 412, code: 'staleGeneration' })
