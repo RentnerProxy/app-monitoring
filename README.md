@@ -56,3 +56,12 @@ bun run build
 `bun run build` writes a `.tar.zst` development archive under `dist/`.
 
 CI runs the UI flows in Chromium against the fixtures with `bun .github/scripts/ci/browser-ui.ts <built ui directory>`; set `PLAYWRIGHT_CHANNEL=chrome` or `msedge` to use an installed browser instead of Playwright's.
+
+## Package and submit
+
+The build produces `bin/app`, a generated `app.json` with target and source identity, `api/openapi.json`, `ui/` assets, `migrations/` and `LICENSE`. Releases go through the [Marketplace](https://github.com/RentnerProxy/marketplace), whose candidate build runs the same `bun run build` entrypoint and supplies `APP_PACKAGE_DIR`, `APP_TARGET`, `APP_SOURCE_REPOSITORY_ID` and `APP_SOURCE_COMMIT`.
+
+- **Pre-flight:** `.github/workflows/candidate.yml` calls the Marketplace's reusable candidate workflow, pinned to a full commit of Marketplace `main`, on every pull request and push to `main`. It builds the exact commit under test (for a pull request its head, not the merge ref) offline in the sandboxed appliance image for `linux-amd64` and `linux-arm64`, validates archive, ELF and manifest, fails on any HIGH or CRITICAL Trivy finding, writes an SBOM, starts the package without a database until it reports readiness and seals it. A run from this repository is a development candidate that can never be published; a green run shows that the same commit will build when it is submitted.
+- **Ownership:** `.github/marketplace-publisher.txt` holds the challenge `rentnerproxy-marketplace:<claimId>` of the repository claim. The Marketplace reads it from `main` for every submission, so keep it there.
+- **Submit:** push the release commit to `main`, then submit `RentnerProxy/app-monitoring` with the full commit SHA from `git rev-parse HEAD`, the app ID, the version from `app.config.json` and both targets. The Marketplace builds exactly that commit in isolation, and its approval and signed catalog use the exact approved package digests.
+- **Platform:** Monitoring 1.0.0 needs a platform that offers protocol 1.2.0: platform API and app protocol 1.1.0 or later and UI bridge 1.2.0 or later (see [Protocol version](#protocol-version)). An older platform refuses to install it.

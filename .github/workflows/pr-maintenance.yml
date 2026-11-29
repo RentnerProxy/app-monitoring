@@ -15,6 +15,7 @@ on:
             - Repository Checks
             - CodeQL
             - PR Metadata
+            - Marketplace candidate
         types:
             - completed
     schedule:
