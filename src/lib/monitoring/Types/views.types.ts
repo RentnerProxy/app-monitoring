@@ -89,7 +89,3 @@ export interface HistoryView {
 export type HistoryStatus = 'all' | MonitoringState
 export type HistoryPeriod = 'recent' | 'hour' | 'day' | 'week'
 
-export interface CheckSlot<T> {
-    readonly id: string
-    readonly sample: T | null
-}

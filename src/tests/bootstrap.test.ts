@@ -8,7 +8,7 @@ import {
     supportedVersions,
 } from '../server/bootstrap.ts'
 
-const negotiated = { appProtocol: '1.1.0', platformApi: '1.1.0', uiBridge: '1.2.0' }
+const negotiated = { appProtocol: '1.1.0', platformApi: '1.1.0', uiBridge: '1.3.0' }
 
 function descriptor(versions: Record<string, string> = negotiated) {
     return {

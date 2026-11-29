@@ -45,6 +45,7 @@
         "invalid": "Vérifiez les paramètres et les plages autorisées.",
         "dirty": "Modifications non enregistrées",
         "discard": "Annuler les modifications",
+        "close": "Fermer",
         "noDomains": "Cet hôte ne possède aucun domaine exact admissible pour la surveillance. Ajoutez un domaine exact avant de l’activer.",
         "domainRemoved": "Le domaine configuré a été supprimé. Choisissez un domaine existant.",
         "enabled": "Activer la surveillance",

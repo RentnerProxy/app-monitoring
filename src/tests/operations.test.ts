@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test'
+import { hostTableCellsResult } from '@rentnerproxy/app-contracts/schemas'
 
 import openapi from '../../api/openapi.json'
 import { validateJson } from '../lib/json-schema.ts'
@@ -9,6 +10,7 @@ import { OperationError, runOperation } from '../server/monitoring/operations.ts
 import type {
     History,
     MonitoredRow,
+    OverviewEntry,
     PolicyStore,
     SaveResult,
 } from '../server/monitoring/policies.ts'
@@ -42,7 +44,10 @@ function policyRow(overrides: Partial<PolicyRow> = {}): PolicyRow {
     }
 }
 
+const cellHostId = (index: number) => `0198d98a-0000-7000-8000-00000000000${index}`
+
 interface Calls {
+    hosts: string[][]
     saved: Parameters<PolicyStore['savePolicy']>[0][]
     history: Parameters<PolicyStore['readHistory']>[0][]
     overview: [number, string | undefined][]
@@ -60,9 +65,20 @@ function harness(
         auditFails?: boolean
         lastPage?: boolean
         cursors?: ReturnType<typeof createCursorCodec>
+        /** The hosts the host table column reads, by ID; one more becomes known after a listing. */
+        cached?: OverviewEntry[]
+        listed?: OverviewEntry
     } = {},
 ) {
-    const calls: Calls = { saved: [], history: [], overview: [], audited: [], found: [] }
+    const calls: Calls = {
+        hosts: [],
+        saved: [],
+        history: [],
+        overview: [],
+        audited: [],
+        found: [],
+    }
+    let cached = options.cached ?? []
     const policy = options.policy === undefined ? policyRow() : options.policy
     const store: PolicyStore = {
         readPolicy: async () => policy,
@@ -92,6 +108,10 @@ function harness(
                 nextCursor: options.lastPage ? null : 'host-2',
             }
         },
+        readHosts: async (hostIds) => {
+            calls.hosts.push([...hostIds])
+            return cached.filter((entry) => hostIds.includes(entry.hostId))
+        },
         readMonitored: async () => options.monitored ?? [],
         readHistory: async (query) => {
             calls.history.push(query)
@@ -116,6 +136,7 @@ function harness(
     const directory: Pick<HostDirectory, 'find'> = {
         find: async (hostId) => {
             calls.found.push(hostId)
+            if (options.listed?.hostId === hostId) cached = [...cached, options.listed]
             return options.known === false ? null : { ...host, hostId }
         },
     }
@@ -513,4 +534,90 @@ test.each([
 test('An operation the app does not have is not found', async () => {
     const { run } = harness()
     expect(await rejection(run('delete-host', {}))).toMatchObject({ status: 404, code: 'notFound' })
+})
+
+test('The host table column answers one cell per known host: state, last duration and check', async () => {
+    const cells = [
+        {
+            hostId: cellHostId(1),
+            hostname: 'app.example.net',
+            hostEnabled: true,
+            domains: ['app.example.net'],
+            policy: policyRow({ hostId: cellHostId(1) }),
+        },
+        {
+            hostId: cellHostId(2),
+            hostname: 'plain.example.net',
+            hostEnabled: true,
+            domains: ['plain.example.net'],
+            policy: null,
+        },
+        {
+            hostId: cellHostId(3),
+            hostname: 'off.example.net',
+            hostEnabled: false,
+            domains: ['app.example.net'],
+            policy: policyRow({ hostId: cellHostId(3), lastCheckedAt: null, lastDurationMs: null }),
+        },
+    ]
+    const { run, calls } = harness({ cached: cells, known: false })
+    const result = await run('get-host-cells', {
+        proxyHostIds: [cellHostId(1), cellHostId(2), cellHostId(3), cellHostId(4)],
+    })
+    expectValidResponse('get-host-cells', result)
+    expect(hostTableCellsResult.parse(result)).toEqual({
+        cells: [
+            {
+                proxyHostId: cellHostId(1),
+                status: { tone: 'positive', label: { en: 'Healthy', de: 'Erreichbar' } },
+                measure: { value: 30, unit: 'ms' },
+                time: '2026-06-01T11:59:55.000Z',
+            },
+            {
+                proxyHostId: cellHostId(2),
+                status: {
+                    tone: 'paused',
+                    label: { en: 'Monitoring disabled', de: 'Monitoring deaktiviert' },
+                },
+            },
+            {
+                proxyHostId: cellHostId(3),
+                status: { tone: 'paused', label: { en: 'Host disabled', de: 'Host deaktiviert' } },
+            },
+        ],
+    })
+    // The unknown host was looked up once; it stayed unknown, so the store was read once.
+    expect(calls.found).toEqual([cellHostId(4)])
+    expect(calls.hosts).toHaveLength(1)
+})
+
+test('A host the cache did not know yet gets its cell after one listing', async () => {
+    const listed = {
+        hostId: cellHostId(5),
+        hostname: 'new.example.net',
+        hostEnabled: true,
+        domains: ['new.example.net'],
+        policy: null,
+    }
+    const { run, calls } = harness({ listed })
+    const result = (await run('get-host-cells', { proxyHostIds: [cellHostId(5)] })) as {
+        cells: { proxyHostId: string }[]
+    }
+    expect(result.cells.map(({ proxyHostId }) => proxyHostId)).toEqual([cellHostId(5)])
+    expect(calls.hosts).toEqual([[cellHostId(5)], [cellHostId(5)]])
+})
+
+test('The host table column takes only platform host IDs, at most 100', async () => {
+    const { run } = harness()
+    for (const proxyHostIds of [
+        [],
+        ['host-1'],
+        [cellHostId(1).toUpperCase()],
+        Array.from({ length: 101 }, (_, index) => cellHostId(index % 10)),
+    ]) {
+        // oxlint-disable-next-line no-await-in-loop -- Each case checks its own refusal.
+        const error = await rejection(run('get-host-cells', { proxyHostIds }))
+        expect(error).toBeInstanceOf(OperationError)
+        expect((error as OperationError).code).toBe('invalidRequest')
+    }
 })

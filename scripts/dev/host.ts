@@ -39,7 +39,6 @@ const { routes, dialogs } = openapi['x-rentnerproxy-ui']
 const assets = new Map([
     ['index.html', { mime: 'text/html; charset=utf-8', destination: 'iframe' }],
     ['app.js', { mime: 'text/javascript; charset=utf-8', destination: 'script' }],
-    ['app.css', { mime: 'text/css; charset=utf-8', destination: 'style' }],
 ])
 const securityHeaders = {
     'Cache-Control': 'no-store',

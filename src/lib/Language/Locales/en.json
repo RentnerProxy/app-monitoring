@@ -45,6 +45,7 @@
         "invalid": "Check the settings and allowed ranges.",
         "dirty": "Unsaved changes",
         "discard": "Discard changes",
+        "close": "Close",
         "noDomains": "This host has no exact domain eligible for monitoring. Add an exact domain before enabling monitoring.",
         "domainRemoved": "The configured domain was removed. Choose an existing domain.",
         "enabled": "Enable monitoring",

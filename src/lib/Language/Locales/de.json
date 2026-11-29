@@ -45,6 +45,7 @@
         "invalid": "Prüfe die Einstellungen und zulässigen Wertebereiche.",
         "dirty": "Ungespeicherte Änderungen",
         "discard": "Änderungen verwerfen",
+        "close": "Schließen",
         "noDomains": "Dieser Host hat keine konkrete Domain für das Monitoring. Füge eine konkrete Domain hinzu, bevor du das Monitoring aktivierst.",
         "domainRemoved": "Die konfigurierte Domain wurde entfernt. Wähle eine vorhandene Domain aus.",
         "enabled": "Monitoring aktivieren",

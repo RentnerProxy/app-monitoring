@@ -1,6 +1,5 @@
-import { toast } from '@rentnerkev/toasts'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useEffectEvent, useId, useMemo, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useMemo, useState } from 'react'
 
 import { MONITORING_UI } from '@/config/monitoring-ui.config.ts'
 import { hasProblemStatus } from '@/lib/bridge/problem.ts'
@@ -16,21 +15,26 @@ import {
     eligibleDomains,
     numericSettings,
     savableRange,
+    validateDraft,
 } from '@/lib/monitoring/policy-form.ts'
-import { monitoringCheckSlots } from '@/lib/monitoring/presentation.ts'
 import { readHostPolicy } from '@/lib/monitoring/responses.ts'
+import {
+    settingsFormDraft,
+    settingsFormSnapshot,
+    type SettingsFormSnapshot,
+    type SettingsFormValues,
+} from '@/lib/monitoring/settings-form.ts'
 import type { MonitoringSettings } from '@/lib/monitoring/settings.ts'
 import type { DraftError } from '@/lib/monitoring/Types/policy-form.types.ts'
 import type { HistoryPeriod, HistoryStatus } from '@/lib/monitoring/Types/views.types.ts'
 
 import { useMonitoringContext } from '../../../Hooks/useMonitoringContext.ts'
 import type {
-    HostDetailLogicResult,
-    HostDetailProps,
-    HostDetailTab,
-} from '../Types/host-detail.types.ts'
+    HostDialogLogicResult,
+    HostDialogProps,
+    HostDialogTab,
+} from '../Types/host-dialog.types.ts'
 import { useHostHistory } from './useHostHistory.ts'
-import { usePolicyDraft } from './usePolicyDraft.ts'
 
 const statuses: readonly string[] = [
     'all',
@@ -44,34 +48,30 @@ const numericFields = numericSettings.map((name) => {
     return { name, min, max }
 })
 
-function isStatus(value: string): value is HistoryStatus {
-    return statuses.includes(value)
+function isStatus(value: string | null): value is HistoryStatus {
+    return value !== null && statuses.includes(value)
 }
 
-function isPeriod(value: string): value is HistoryPeriod {
-    return periods.includes(value)
+function isPeriod(value: string | null): value is HistoryPeriod {
+    return value !== null && periods.includes(value)
 }
 
 /**
- * One host's monitoring: the current state, the Overview tab with its history and the Settings tab
- * with the policy draft. Everything refreshes every 15 s until the platform denies a read.
+ * One host's monitoring in the platform dialog: the current state, the Overview tab with its
+ * history and the Settings tab, whose draft the platform holds. Everything refreshes every 15 s
+ * until the platform denies a read.
  */
-export function useHostDetailLogic({
-    hostId,
-}: Pick<HostDetailProps, 'hostId'>): HostDetailLogicResult {
-    const { session, ready, call, t, canRead, canWrite, writeGranted, denyWrite } =
+export function useHostDialogLogic({ hostId }: HostDialogProps): HostDialogLogicResult {
+    const { session, ready, call, toast, t, canRead, canWrite, denyWrite } =
         useMonitoringContext()
     const queryClient = useQueryClient()
-    const id = useId()
-    const [tab, setTab] = useState<HostDetailTab>('overview')
-    const overviewTab = useRef<HTMLButtonElement>(null)
-    const settingsTab = useRef<HTMLButtonElement>(null)
+    const [tab, setTab] = useState<HostDialogTab>('overview')
     const policyKey = useMemo(() => ['policy', session, hostId] as const, [session, hostId])
     // The session in which the platform denied a read of the policy or the history. It stops both
-    // queries, their polling and their focus refetch; a new session reads again.
+    // queries and their polling; a new session reads again.
     const [deniedIn, setDeniedIn] = useState<string>()
     const latched = deniedIn !== undefined && deniedIn === session
-    // Without monitoring-read in the user's keys, the view reads nothing at all.
+    // Without monitoring-read in the user's keys, the dialog reads nothing at all.
     const reading = ready && session !== undefined && canRead && !latched
 
     const policyQuery = useQuery({
@@ -79,7 +79,6 @@ export function useHostDetailLogic({
         queryFn: async () => readHostPolicy(await call('get-host-policy', { hostId })),
         enabled: reading,
         refetchInterval: latched ? false : MONITORING_UI.pollIntervalMs,
-        refetchOnWindowFocus: !latched,
         retry: (count, error) =>
             !isAccessDenied(error) && !hasProblemStatus(error, 404) && count < 3,
     })
@@ -89,26 +88,24 @@ export function useHostDetailLogic({
     if (nextDenied !== deniedIn) setDeniedIn(nextDenied)
     const denied = !canRead || (nextDenied !== undefined && nextDenied === session)
     const view = denied ? undefined : policyQuery.data
-    const owner = `${session}:${hostId}`
-    const { draft, dirty, errors, valid, dispatch } = usePolicyDraft({
-        owner,
-        view,
-        denied,
-        writable: writeGranted,
-    })
 
-    const announce = (feedback: Feedback) => {
-        const show = feedback.severity === 'warning' ? toast.warning : toast.error
-        show(t(feedback.content), { title: t(feedback.title) })
-    }
+    // The platform holds the draft. While it is dirty, the form keeps the values it started from,
+    // so a newer policy shows as a conflict instead of replacing what the user typed.
+    const latest = useMemo(() => (view ? settingsFormSnapshot(view) : undefined), [view])
+    const [pinned, setPinned] = useState<SettingsFormSnapshot>()
+    const [draft, setDraft] = useState<SettingsFormValues>()
+    const shown = pinned ?? latest
+    const conflict = pinned !== undefined && latest !== undefined && pinned.version !== latest.version
+
+    const announce = (feedback: Feedback) =>
+        toast({
+            tone: feedback.severity,
+            heading: t(feedback.title),
+            text: t(feedback.content),
+        })
 
     const save = useMutation({
-        mutationFn: async ({
-            owner: _owner,
-            ...input
-        }: {
-            /** The draft the save started from. */
-            owner: string | null
+        mutationFn: async (input: {
             expectedVersion: string | null
             settings: MonitoringSettings
         }) => {
@@ -117,27 +114,29 @@ export function useHostDetailLogic({
             } catch (error) {
                 if (!hasProblemStatus(error, 409)) throw error
                 // The platform answers every app 409 alike: only a newer version is a conflict.
-                const latest = await policyQuery.refetch()
-                if (latest.isError) throw error
-                const version = latest.data?.policy?.version ?? null
+                const newest = await policyQuery.refetch()
+                if (newest.isError) throw error
+                const version = newest.data?.policy?.version ?? null
                 throw new SaveRejectedError(
                     version === input.expectedVersion ? 'refused' : 'conflict',
                     { cause: error },
                 )
             }
         },
-        onSuccess: async (saved, { owner: origin }) => {
-            // Resets only the draft the save started from, never one of a newer session.
-            dispatch({ type: 'saved', owner: origin, view: saved })
+        onSuccess: async (saved) => {
+            // The saved version replaces the draft in the platform's form.
+            setPinned(undefined)
+            setDraft(undefined)
             queryClient.setQueryData(policyKey, saved)
-            toast.success(t('hostMonitoring.saved'), { title: t('toast.titles.success') })
-            await Promise.all([
-                queryClient.invalidateQueries({ queryKey: ['history', session, hostId] }),
-                queryClient.invalidateQueries({ queryKey: ['overview', session] }),
-            ])
+            toast({
+                tone: 'success',
+                heading: t('toast.titles.success'),
+                text: t('hostMonitoring.saved'),
+            })
+            await queryClient.invalidateQueries({ queryKey: ['history', session, hostId] })
         },
         onError: (error) => {
-            // The draft announces a conflict itself once the newer policy arrives.
+            // The form shows the conflict itself once the newer policy arrives.
             if (error instanceof SaveRejectedError && error.reason === 'conflict') return
             if (hasProblemStatus(error, 403)) denyWrite()
             announce(problemFeedback(error, 'save'))
@@ -156,6 +155,24 @@ export function useHostDetailLogic({
         if (failing) announceLoadError()
     }, [failing])
 
+    // A write permission taken away while the user edited discards the draft, and says so.
+    const [revocations, setRevocations] = useState(0)
+    if (!canWrite && pinned !== undefined) {
+        setPinned(undefined)
+        setDraft(undefined)
+        setRevocations((count) => count + 1)
+    }
+    const announceRevoked = useEffectEvent(() =>
+        toast({
+            tone: 'warning',
+            heading: t('toast.titles.warning'),
+            text: t('monitoring.writeRevoked'),
+        }),
+    )
+    useEffect(() => {
+        if (revocations > 0) announceRevoked()
+    }, [revocations])
+
     const errorMessage = (error: DraftError) => {
         switch (error.kind) {
             case 'domain':
@@ -166,23 +183,14 @@ export function useHostDetailLogic({
                 return t('monitoring.fieldRange', { min: error.min, max: error.max })
         }
     }
-    const samples = history.samples
-    const slots = useMemo(() => monitoringCheckSlots(samples), [samples])
     const domains = view?.domains ?? []
     const eligible = eligibleDomains(domains)
     const storedDomain = view?.policy?.settings.domain
-    const pending = save.isPending
-
-    const selectTab = (next: HostDetailTab) => {
-        setTab(next)
-        const button = next === 'overview' ? overviewTab : settingsTab
-        button.current?.focus()
-    }
+    const values = draft ?? shown?.values
+    const errors = values ? validateDraft(settingsFormDraft(values), domains) : {}
 
     return {
         state: {
-            id,
-            title: view?.hostname ?? hostId,
             domains,
             tab,
             waiting: !ready,
@@ -196,9 +204,8 @@ export function useHostDetailLogic({
             history: {
                 loading: history.query.isPending,
                 error: history.query.isError && history.query.data === undefined,
-                samples,
+                samples: history.samples,
                 outages: history.outages,
-                slots,
                 status: history.status,
                 period: history.period,
                 more: Boolean(history.query.hasNextPage),
@@ -206,8 +213,9 @@ export function useHostDetailLogic({
                 capped: history.capped,
             },
             form: {
-                values: draft.values,
-                errorMessages: Object.fromEntries(
+                values: shown?.values ?? {},
+                version: shown?.version ?? 'new',
+                errors: Object.fromEntries(
                     Object.entries(errors).map(([field, error]) => [field, errorMessage(error)]),
                 ),
                 // A stored domain the host no longer has stays selectable, so the notice can name it.
@@ -217,24 +225,15 @@ export function useHostDetailLogic({
                         : eligible,
                 eligibleDomains: eligible,
                 numericFields,
-                ready: draft.ready,
-                dirty,
-                valid,
-                conflict: draft.conflict,
-                pending,
-                canSave: canWrite && draft.ready && dirty && valid && !draft.conflict && !pending,
+                conflict,
+                pending: save.isPending,
             },
         },
         handler: {
-            handleTab: setTab,
-            handleTabKey: (event) => {
-                if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
-                event.preventDefault()
-                if (event.key === 'Home') selectTab('overview')
-                else if (event.key === 'End') selectTab('settings')
-                else selectTab(tab === 'overview' ? 'settings' : 'overview')
+            handleTab: (next) => {
+                if (next === 'overview' || next === 'settings') setTab(next)
             },
-            handleConfigure: () => selectTab('settings'),
+            handleConfigure: () => setTab('settings'),
             handleStatus: (value) => {
                 if (isStatus(value)) history.setStatus(value)
             },
@@ -245,23 +244,25 @@ export function useHostDetailLogic({
                 if (!history.query.hasNextPage || history.query.isFetchingNextPage) return
                 void history.query.fetchNextPage().catch(() => undefined)
             },
-            handleDomain: (value) => dispatch({ type: 'edit', field: 'domain', value }),
-            handleEnabled: (value) => dispatch({ type: 'edit', field: 'enabled', value }),
-            handleNumber: (name, value) => dispatch({ type: 'edit', field: name, value }),
-            handleDiscard: () => {
-                if (pending || !policyQuery.data) return
-                dispatch({ type: 'discard', view: policyQuery.data })
+            handleFormChange: ({ values: next, dirty }) => {
+                if (!dirty) {
+                    // Discarded or saved: the form follows the newest policy again.
+                    setPinned(undefined)
+                    setDraft(undefined)
+                    return
+                }
+                if (!pinned && shown) setPinned(shown)
+                setDraft(next)
             },
-            handleSave: () => {
-                if (!canWrite || !draft.ready || !dirty || !valid || draft.conflict || pending)
+            handleSubmit: ({ values: submitted }) => {
+                if (!canWrite || !shown || conflict || save.isPending) return
+                if (Object.keys(validateDraft(settingsFormDraft(submitted), domains)).length > 0)
                     return
                 save.mutate({
-                    owner: draft.owner,
-                    expectedVersion: draft.baseVersion,
-                    settings: draftSettings(draft.values),
+                    expectedVersion: shown.expectedVersion,
+                    settings: draftSettings(settingsFormDraft(submitted)),
                 })
             },
         },
-        refs: { tabs: { overview: overviewTab, settings: settingsTab } },
     }
 }

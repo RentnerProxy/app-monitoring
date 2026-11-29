@@ -1,6 +1,7 @@
 import openapi from '../../../api/openapi.json'
 import { validateJson } from '@/lib/json-schema.ts'
 import { MONITORING_DEFAULTS } from '@/lib/monitoring/config.ts'
+import { hostCell } from '@/lib/monitoring/host-cells.ts'
 import { withDefaults, type MonitoringSettings } from '@/lib/monitoring/settings.ts'
 
 import type { CursorCodec } from './cursor.ts'
@@ -83,6 +84,29 @@ const handlers: Record<string, Handler> = {
             }),
             nextCursor:
                 page.nextCursor === null ? null : await deps.cursors.encode(page.nextCursor),
+        }
+    },
+
+    async 'get-host-cells'(input, deps) {
+        const now = (deps.now ?? (() => new Date()))()
+        const ids = input.proxyHostIds as string[]
+        let entries = await deps.store.readHosts(ids)
+        // A host the cache does not know yet is listed once; the platform asks again on its own.
+        const unknown = ids.find((id) => !entries.some((entry) => entry.hostId === id))
+        if (unknown !== undefined && (await deps.directory.find(unknown, deps.signal))) {
+            entries = await deps.store.readHosts(ids)
+        }
+        return {
+            cells: entries.map(({ hostId, hostEnabled, domains, policy }) =>
+                hostCell({
+                    hostId,
+                    availability: policy
+                        ? availabilityOfPolicy(policy, { enabled: hostEnabled, domains }, now)
+                        : 'disabled',
+                    lastCheckedAt: policy?.lastCheckedAt ?? null,
+                    lastDurationMs: policy?.lastDurationMs ?? null,
+                }),
+            ),
         }
     },
 

@@ -45,6 +45,7 @@
         "invalid": "Comprueba la configuración y los límites permitidos.",
         "dirty": "Cambios sin guardar",
         "discard": "Descartar cambios",
+        "close": "Cerrar",
         "noDomains": "Este host no tiene ningún dominio exacto apto para la monitorización. Añade un dominio exacto antes de activarla.",
         "domainRemoved": "Se ha eliminado el dominio configurado. Elige un dominio existente.",
         "enabled": "Activar monitorización",

@@ -9,7 +9,7 @@ import { readHistory } from '@/lib/monitoring/responses.ts'
 import type { HistoryPeriod, HistoryStatus } from '@/lib/monitoring/Types/views.types.ts'
 
 import { useMonitoringContext } from '../../../Hooks/useMonitoringContext.ts'
-import type { HistoryPage, HistoryPageParam } from '../Types/host-detail.types.ts'
+import type { HistoryPage, HistoryPageParam } from '../Types/host-dialog.types.ts'
 
 const { historyPageLimit, historyLoadedLimit, pollIntervalMs } = MONITORING_UI
 

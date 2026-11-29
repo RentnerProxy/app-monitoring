@@ -45,6 +45,7 @@
         "invalid": "Controleer de instellingen en toegestane waarden.",
         "dirty": "Niet-opgeslagen wijzigingen",
         "discard": "Wijzigingen verwerpen",
+        "close": "Sluiten",
         "noDomains": "Deze host heeft geen exacte domeinnaam die voor bewaking in aanmerking komt. Voeg een exacte domeinnaam toe voordat je bewaking inschakelt.",
         "domainRemoved": "Het ingestelde domein is verwijderd. Kies een bestaand domein.",
         "enabled": "Bewaking inschakelen",

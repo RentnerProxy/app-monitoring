@@ -1,12 +1,6 @@
 import { MONITORING_BOUNDS, MONITORING_DEFAULTS, PROBE_TIMEOUT_MAX_MS } from './config.ts'
 import type { MonitoringSettings } from './settings.ts'
-import type {
-    DraftErrors,
-    DraftEvent,
-    DraftValues,
-    NumericSetting,
-    PolicyDraft,
-} from './Types/policy-form.types.ts'
+import type { DraftErrors, DraftValues, NumericSetting } from './Types/policy-form.types.ts'
 import type { HostPolicyView } from './Types/views.types.ts'
 
 export const numericSettings: readonly NumericSetting[] = [
@@ -58,10 +52,6 @@ export function validateDraft(values: DraftValues, domains: readonly string[]): 
     return errors
 }
 
-export function isDraftValid(values: DraftValues, domains: readonly string[]) {
-    return Object.keys(validateDraft(values, domains)).length === 0
-}
-
 export function draftValues(settings: MonitoringSettings): DraftValues {
     return {
         domain: settings.domain,
@@ -102,104 +92,4 @@ export function startingSettings(view: HostPolicyView): MonitoringSettings {
             domain: eligibleDomains(view.domains)[0] ?? '',
         }
     )
-}
-
-export function emptyDraft(): PolicyDraft {
-    const values = draftValues({ ...MONITORING_DEFAULTS, domain: '' })
-    return {
-        owner: null,
-        baseVersion: null,
-        saved: values,
-        values,
-        conflict: false,
-        ready: false,
-        revocations: 0,
-    }
-}
-
-export function isDraftDirty(draft: PolicyDraft) {
-    return (
-        draft.values.domain !== draft.saved.domain ||
-        draft.values.enabled !== draft.saved.enabled ||
-        numericSettings.some((name) => draft.values[name].trim() !== draft.saved[name])
-    )
-}
-
-function startDraft(owner: string | null, view: HostPolicyView): PolicyDraft {
-    const values = draftValues(startingSettings(view))
-    return {
-        owner,
-        baseVersion: view.policy?.version ?? null,
-        saved: values,
-        values,
-        conflict: false,
-        ready: true,
-        revocations: 0,
-    }
-}
-
-/**
- * The draft for the latest policy and the user's access while rendering. Losing write access
- * discards a dirty draft before a lost read erases it, so the discard is counted (and announced)
- * also when both go in the same context update.
- */
-export function followPolicy(
-    draft: PolicyDraft,
-    {
-        owner,
-        view,
-        denied,
-        writable,
-    }: { owner: string; view: HostPolicyView | undefined; denied: boolean; writable: boolean },
-): PolicyDraft {
-    let next = draft
-    if (!writable) next = reduceDraft(next, { type: 'revoke', view: denied ? undefined : view })
-    if (denied) return reduceDraft(next, { type: 'clear' })
-    return view ? reduceDraft(next, { type: 'sync', owner, view }) : next
-}
-
-/**
- * The next draft. A newer policy replaces a clean draft; a dirty draft keeps its edits and its
- * base version, and a policy that changed under it becomes a conflict until the user discards.
- */
-export function reduceDraft(draft: PolicyDraft, event: DraftEvent): PolicyDraft {
-    const next = nextDraft(draft, event)
-    // Every draft keeps the count of discarded drafts, so a later reset cannot hide one.
-    if (next === draft) return draft
-    const revocations = draft.revocations + (event.type === 'revoke' ? 1 : 0)
-    return next.revocations === revocations ? next : { ...next, revocations }
-}
-
-function nextDraft(draft: PolicyDraft, event: DraftEvent): PolicyDraft {
-    switch (event.type) {
-        case 'sync': {
-            const version = event.view.policy?.version ?? null
-            if (draft.owner === event.owner) {
-                if (isDraftDirty(draft)) {
-                    return !draft.conflict && draft.baseVersion !== version
-                        ? { ...draft, conflict: true }
-                        : draft
-                }
-                if (draft.baseVersion === version) return draft
-            }
-            return startDraft(event.owner, event.view)
-        }
-        case 'edit':
-            if (!draft.ready) return draft
-            return { ...draft, values: { ...draft.values, [event.field]: event.value } }
-        case 'discard':
-            return startDraft(draft.owner, event.view)
-        case 'saved':
-            // A save of another session or host must not replace the draft that is open now.
-            return event.owner === draft.owner ? startDraft(draft.owner, event.view) : draft
-        case 'clear':
-            return draft.owner === null ? draft : emptyDraft()
-        case 'revoke':
-            if (!isDraftDirty(draft)) return draft
-            return event.view ? startDraft(draft.owner, event.view) : emptyDraft()
-        default: {
-            const unexpected: never = event
-            throw new Error('Unexpected draft event', { cause: unexpected })
-        }
-    }
 }

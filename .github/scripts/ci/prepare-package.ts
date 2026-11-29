@@ -33,7 +33,6 @@ for (const [name, mode] of [
     [app.api, 0o644],
     [app.entrypoint, 0o755],
     [app.ui.entrypoint, 0o644],
-    ['ui/app.css', 0o644],
     ['ui/app.js', 0o644],
     ...app.data.migrations.map(({ path }) => [path, 0o644] as const),
 ] as const) {
