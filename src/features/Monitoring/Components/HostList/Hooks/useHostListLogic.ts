@@ -1,11 +1,10 @@
 import { toast } from '@rentnerkev/toasts'
 import { useQuery } from '@tanstack/react-query'
-import { useEffect, useEffectEvent } from 'react'
+import { useEffect, useEffectEvent, useLayoutEffect, useRef } from 'react'
 
 import { MONITORING_UI } from '@/config/monitoring-ui.config.ts'
 import { isAccessDenied, problemFeedback } from '@/lib/monitoring/feedback.ts'
-import { readOverviewPage, summarize } from '@/lib/monitoring/overview.ts'
-import type { OverviewHost } from '@/lib/monitoring/Types/views.types.ts'
+import { readOverviewPages, ReadRevokedError, summarize } from '@/lib/monitoring/overview.ts'
 
 import { useMonitoringContext } from '../../../Hooks/useMonitoringContext.ts'
 import type { HostListLogicResult } from '../Types/host-list.types.ts'
@@ -17,47 +16,32 @@ const { overviewPageLimit, overviewMaxPages, overviewRefreshMs } = MONITORING_UI
  * filters each page per user, so the summary counts only what arrived.
  */
 export function useHostListLogic(): HostListLogicResult {
-    const { session, ready, call, t } = useMonitoringContext()
+    const { session, ready, call, t, canRead } = useMonitoringContext()
+    // The running page loop asks this before each page: disabling the query does not stop it.
+    const readable = useRef(canRead)
+    useLayoutEffect(() => {
+        readable.current = canRead
+    }, [canRead])
     const query = useQuery({
         queryKey: ['overview', session],
-        queryFn: async () => {
-            let hosts: OverviewHost[] = []
-            let cursor: string | undefined
-            let restarted = false
-            for (let page = 0; page < overviewMaxPages; page += 1) {
-                let result
-                try {
-                    result = readOverviewPage(
-                        await call('get-overview', {
-                            limit: overviewPageLimit,
-                            ...(cursor !== undefined && { cursor }),
-                        }),
-                    )
-                    if (!result) throw new Error('Unexpected overview')
-                } catch (error) {
-                    // A cursor the app no longer accepts, for example after a restart: start over once.
-                    if (cursor === undefined || restarted || isAccessDenied(error)) throw error
-                    restarted = true
-                    hosts = []
-                    cursor = undefined
-                    page = -1
-                    continue
-                }
-                hosts.push(...result.hosts)
-                if (result.nextCursor === null) return hosts
-                cursor = result.nextCursor
-            }
-            // More pages than the page limit: show what was read.
-            return hosts
-        },
-        enabled: ready && session !== undefined,
+        queryFn: () =>
+            readOverviewPages({
+                call: (payload) => call('get-overview', payload),
+                canRead: () => readable.current,
+                pageLimit: overviewPageLimit,
+                maxPages: overviewMaxPages,
+            }),
+        // Without monitoring-read the platform would refuse every page: no read at all.
+        enabled: ready && session !== undefined && canRead,
         // A denied read stops polling until a new session starts the query again.
         refetchInterval: (current) =>
             isAccessDenied(current.state.error) ? false : overviewRefreshMs,
         refetchOnWindowFocus: (current) => !isAccessDenied(current.state.error),
     })
-    const denied = isAccessDenied(query.error)
-    const failing = query.isError && !denied
+    const denied = !canRead || isAccessDenied(query.error)
+    // A read stopped because the keys took read access away is no failure: it reads again later.
+    const failed = query.isError && !(query.error instanceof ReadRevokedError)
+    const failing = failed && !denied
     const announceFailure = useEffectEvent(() => {
         const feedback = problemFeedback(query.error, 'load')
         toast.error(t('monitoring.hostsLoadError'), { title: t(feedback.title) })
@@ -68,22 +52,22 @@ export function useHostListLogic(): HostListLogicResult {
 
     const hosts = denied ? [] : (query.data ?? [])
     const totals = query.data && !denied ? summarize(query.data) : undefined
-    const loading = ready && query.isPending
+    const loading = ready && !denied && query.data === undefined && !failed
     return {
         state: {
             title: t('hostMonitoring.action'),
             summary: totals ? t('monitoring.summary', { ...totals }) : undefined,
-            status: !ready
-                ? t('monitoring.waiting')
-                : denied
-                  ? t('hostMonitoring.permissionDenied')
+            status: denied
+                ? t('hostMonitoring.permissionDenied')
+                : !ready
+                  ? t('monitoring.waiting')
                   : loading
                     ? t('monitoring.hostsLoading')
-                    : query.isError && !query.data
+                    : failed && !query.data
                       ? t('monitoring.hostsLoadError')
                       : '',
             hosts,
-            empty: ready && !loading && !query.isError && hosts.length === 0,
+            empty: ready && !denied && !loading && !failed && hosts.length === 0,
         },
     }
 }

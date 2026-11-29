@@ -1,6 +1,6 @@
 # RentnerProxy Monitoring
 
-Official RentnerProxy app that watches the availability of proxy host upstreams, records outages and shows each host's state in the Proxy Hosts table. The app ID is `rentnerproxy.monitoring`. It is built on [app-template](https://github.com/RentnerProxy/app-template) and the [App SDK](https://www.npmjs.com/package/@rentnerproxy/app-contracts) contract 1.4.1.
+Official RentnerProxy app that watches the availability of proxy host upstreams, records outages and shows each host's state in the Proxy Hosts table. The app ID is `rentnerproxy.monitoring`. It is built on [app-template](https://github.com/RentnerProxy/app-template) and the [App SDK](https://www.npmjs.com/package/@rentnerproxy/app-contracts) contract 1.5.0.
 
 ## What it does
 
@@ -17,7 +17,7 @@ The UI declares two slots. The `navigation` page lists the hosts the user may se
 - **Overview**: status and period filters sent to the server, a response duration chart, a strip of the last 40 checks, the outages, and a checks table with search, column filters and sorting. History loads in pages of 100, at most 300.
 - **Settings**: the policy form with optimistic concurrency on its version. A save that the platform answers with 409 after another change keeps the draft and waits for a discard. Stored or imported policies may hold a timeout up to 10,000 ms, but a save accepts at most 8,000 ms, so the form asks to lower it.
 
-The app document cannot read the user's permission keys: the platform keeps them outside the bridge. The UI therefore offers the form until a save is refused with 403, and then shows the settings read-only for the rest of the session. A refused read shows that the user may not view monitoring and stops polling.
+The UI shows what the user's permission keys allow, which UI bridge 1.2.0 sends in the `context` message. Without `monitoring-read` it shows that the user may not view monitoring and reads nothing; without `monitoring-write` it shows the settings read-only, with no form and no Save. When the keys change while a host is open, the view follows them; a draft that loses write access is discarded with a notice. The keys only choose what to show: the platform still checks every call. A save refused with 403 still turns the session read-only, and a refused read stops polling.
 
 ## Data
 
@@ -27,7 +27,7 @@ The app document cannot read the user's permission keys: the platform keeps them
 
 ## Protocol version
 
-The manifest requires `platformApi`, `appProtocol` and `uiBridge` `>=1.1.0 <2.0.0`, because the app uses the handoff abort and availability of protocol 1.1.0 and the filtered list results of `get-overview`. A platform below 1.1.0 refuses to install it. The platform tells each app the lower bound of its manifest ranges, so the app runs with 1.1.0: it derives that with `negotiateVersions` from the package, accepts exactly those versions in the bootstrap and reports exactly the negotiated `appProtocol` at readiness. The provider API (`1.0.0`) and the UI bridge messages (`1.0.0`) keep their own wire versions.
+The manifest requires `platformApi` and `appProtocol` `>=1.1.0 <2.0.0`, because the app uses the handoff abort and availability of protocol 1.1.0 and the filtered list results of `get-overview`, and `uiBridge` `>=1.2.0 <2.0.0`, because the UI reads the user's permission keys from the bridge context. A platform below these versions refuses to install it. The platform tells each app the lower bound of its manifest ranges, so the app runs with platform API and app protocol 1.1.0 and UI bridge 1.2.0: it derives that with `negotiateVersions` from the package, accepts exactly those versions in the bootstrap and reports exactly the negotiated `appProtocol` at readiness. The provider API (`1.0.0`) and the UI bridge messages (`1.0.0`) keep their own wire versions.
 
 ## Legacy handoff and incidents
 

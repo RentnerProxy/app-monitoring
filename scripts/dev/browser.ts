@@ -3,6 +3,8 @@ import { isGeneration, isRecord, isRecordId } from '../../src/lib/guards.ts'
 declare const APP_ASSET_PREFIX: string
 declare const APP_DIALOGS: string[]
 declare const APP_ROUTES: string[]
+/** The permission keys of each variant of the stub, sorted like the platform sends them. */
+declare const APP_PERMISSION_VARIANTS: Record<string, string[]>
 
 function requiredElement<ElementType extends Element>(selector: string) {
     const element = document.querySelector<ElementType>(selector)
@@ -15,6 +17,7 @@ const theme = requiredElement<HTMLSelectElement>('#theme')
 const locale = requiredElement<HTMLSelectElement>('#locale')
 const route = requiredElement<HTMLSelectElement>('#route')
 const ready = requiredElement<HTMLInputElement>('#app-ready')
+const sendKeys = requiredElement<HTMLInputElement>('#send-keys')
 const slot = requiredElement<HTMLSelectElement>('#slot')
 const hostId = requiredElement<HTMLInputElement>('#host-id')
 const permissions = requiredElement<HTMLSelectElement>('#permissions')
@@ -31,6 +34,8 @@ const installation = { installId, installationGeneration }
 const handshakeMs = 5_000
 let generation = 0
 let requests = 0
+/** Calls by operation, for browser tests that prove a view made none. */
+const calls: Record<string, number> = {}
 let bridge: ReturnType<typeof openBridge> | undefined
 
 function openBridge(nextGeneration: number) {
@@ -90,6 +95,10 @@ function openBridge(nextGeneration: number) {
             locale: locale.value,
             route: route.value,
             ready: ready.checked,
+            // UI bridge 1.2.0 always sends the keys; unchecked, the stub acts like an older host.
+            ...(sendKeys.checked && {
+                permissionKeys: APP_PERMISSION_VARIANTS[permissions.value] ?? [],
+            }),
         })
     }
 
@@ -235,7 +244,9 @@ function openBridge(nextGeneration: number) {
             return
         }
         requests += 1
+        calls[operationId] = (calls[operationId] ?? 0) + 1
         document.body.dataset.appRpcs = String(requests)
+        document.body.dataset.calls = JSON.stringify(calls)
         pending.add(requestId)
         void fetch('/dev/v1/call', {
             signal: active.signal,
@@ -287,7 +298,7 @@ function replaceFrame() {
     bridge = openBridge(generation)
 }
 
-for (const control of [theme, locale, route, ready]) {
+for (const control of [theme, locale, route, ready, permissions, sendKeys]) {
     control.addEventListener('change', () => bridge?.sendContext())
 }
 requiredElement('#replace-frame').addEventListener('click', replaceFrame)

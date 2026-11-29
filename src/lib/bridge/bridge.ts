@@ -8,11 +8,59 @@ interface Binding {
     readonly generation: number
 }
 
-export interface Context extends Binding {
+export interface HostContext {
     readonly theme: 'light' | 'dark'
     readonly locale: string
     readonly route: string
     readonly ready: boolean
+    /**
+     * UI bridge 1.2.0: the app's permission keys the user holds, unqualified. Undefined from a host
+     * on an older bridge version, which never sends them.
+     */
+    readonly permissionKeys: readonly string[] | undefined
+}
+
+export interface Context extends Binding, HostContext {}
+
+/** At most the manifest's 64 permission keys, each like a manifest key. */
+const maxPermissionKeys = 64
+const permissionKey = /^[a-z][a-z0-9-]{0,31}$/u
+
+/**
+ * The permission keys of a context: unique, in ascending ASCII order, at most 64, each matching
+ * the manifest key pattern. Absent is undefined; anything malformed is null, which makes the whole
+ * context invalid.
+ */
+export function readPermissionKeys(value: unknown): readonly string[] | undefined | null {
+    if (value === undefined) return undefined
+    if (!Array.isArray(value) || value.length > maxPermissionKeys) return null
+    const keys: string[] = []
+    for (const key of value) {
+        if (typeof key !== 'string' || !permissionKey.test(key)) return null
+        const previous = keys.at(-1)
+        // Strictly ascending: a duplicate or a key out of order is malformed.
+        if (previous !== undefined && previous >= key) return null
+        keys.push(key)
+    }
+    return keys
+}
+
+/** The context the host sent, or undefined when any member is malformed. */
+export function readHostContext(message: Record<string, unknown>): HostContext | undefined {
+    const { theme, locale, route, ready } = message
+    const permissionKeys = readPermissionKeys(message.permissionKeys)
+    if (
+        message.type !== 'context' ||
+        (theme !== 'light' && theme !== 'dark') ||
+        typeof locale !== 'string' ||
+        locale.length > 64 ||
+        !/^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$/u.test(locale) ||
+        !isRecordId(route) ||
+        typeof ready !== 'boolean' ||
+        permissionKeys === null
+    )
+        return
+    return { theme, locale, route, ready, permissionKeys }
 }
 
 interface Session {
@@ -76,23 +124,8 @@ export function connectBridge(onContext: (context: Context | undefined) => void)
                 message.generation !== generation
             )
                 return
-            if (
-                message.type === 'context' &&
-                (message.theme === 'light' || message.theme === 'dark') &&
-                typeof message.locale === 'string' &&
-                message.locale.length <= 64 &&
-                /^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$/u.test(message.locale) &&
-                isRecordId(message.route) &&
-                typeof message.ready === 'boolean'
-            ) {
-                onContext({
-                    ...binding,
-                    theme: message.theme,
-                    locale: message.locale,
-                    route: message.route,
-                    ready: message.ready,
-                })
-            }
+            const hostContext = readHostContext(message)
+            if (hostContext) onContext({ ...binding, ...hostContext })
             if (isRecordId(message.requestId)) pending.get(message.requestId)?.(message)
         })
         port.start()

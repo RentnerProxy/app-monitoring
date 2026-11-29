@@ -43,29 +43,40 @@ test('The API document carries the version of the app', () => {
 })
 
 test('The manifest requires protocol 1.1.0 for the handoff abort and filtered list results', () => {
-    for (const range of [
-        app.requires.platformApi,
-        app.requires.appProtocol,
-        app.requires.uiBridge,
-    ]) {
+    for (const range of [app.requires.platformApi, app.requires.appProtocol]) {
         expect(Bun.semver.satisfies('1.0.0', range)).toBe(false)
         expect(Bun.semver.satisfies('1.1.0', range)).toBe(true)
         expect(Bun.semver.satisfies('2.0.0', range)).toBe(false)
     }
-    // The platform hands each app the lower bound of its ranges: 1.1.0, never 1.0.0.
-    expect(
-        negotiateVersions(app.requires, {
-            platformApi: currentProtocolVersion,
-            appProtocol: currentProtocolVersion,
-            uiBridge: currentProtocolVersion,
-        }),
-    ).toEqual({ platformApi: '1.1.0', appProtocol: '1.1.0', uiBridge: '1.1.0' })
     // A platform that still implements 1.0.0 cannot run the app.
     expect(() =>
         negotiateVersions(app.requires, {
             platformApi: '1.0.0',
             appProtocol: '1.0.0',
             uiBridge: '1.0.0',
+        }),
+    ).toThrow()
+})
+
+test('The manifest requires UI bridge 1.2.0 for the permission keys in the context', () => {
+    expect(currentProtocolVersion).toBe('1.2.0')
+    expect(Bun.semver.satisfies('1.1.0', app.requires.uiBridge)).toBe(false)
+    expect(Bun.semver.satisfies('1.2.0', app.requires.uiBridge)).toBe(true)
+    expect(Bun.semver.satisfies('2.0.0', app.requires.uiBridge)).toBe(false)
+    // The platform hands each app the lower bound of its ranges.
+    expect(
+        negotiateVersions(app.requires, {
+            platformApi: currentProtocolVersion,
+            appProtocol: currentProtocolVersion,
+            uiBridge: currentProtocolVersion,
+        }),
+    ).toEqual({ platformApi: '1.1.0', appProtocol: '1.1.0', uiBridge: '1.2.0' })
+    // A host on UI bridge 1.1.0 would send no keys, so it cannot run the app.
+    expect(() =>
+        negotiateVersions(app.requires, {
+            platformApi: '1.1.0',
+            appProtocol: '1.1.0',
+            uiBridge: '1.1.0',
         }),
     ).toThrow()
 })

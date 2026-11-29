@@ -59,7 +59,8 @@ function isPeriod(value: string): value is HistoryPeriod {
 export function useHostDetailLogic({
     hostId,
 }: Pick<HostDetailProps, 'hostId'>): HostDetailLogicResult {
-    const { session, ready, call, t, canWrite, denyWrite } = useMonitoringContext()
+    const { session, ready, call, t, canRead, canWrite, writeGranted, denyWrite } =
+        useMonitoringContext()
     const queryClient = useQueryClient()
     const id = useId()
     const [tab, setTab] = useState<HostDetailTab>('overview')
@@ -70,7 +71,8 @@ export function useHostDetailLogic({
     // queries, their polling and their focus refetch; a new session reads again.
     const [deniedIn, setDeniedIn] = useState<string>()
     const latched = deniedIn !== undefined && deniedIn === session
-    const reading = ready && session !== undefined && !latched
+    // Without monitoring-read in the user's keys, the view reads nothing at all.
+    const reading = ready && session !== undefined && canRead && !latched
 
     const policyQuery = useQuery({
         queryKey: policyKey,
@@ -85,10 +87,15 @@ export function useHostDetailLogic({
     // Latch while rendering, so the denial and the stopped queries arrive in the same commit.
     const nextDenied = deniedSession(deniedIn, session, [policyQuery.error, history.query.error])
     if (nextDenied !== deniedIn) setDeniedIn(nextDenied)
-    const denied = nextDenied !== undefined && nextDenied === session
+    const denied = !canRead || (nextDenied !== undefined && nextDenied === session)
     const view = denied ? undefined : policyQuery.data
     const owner = `${session}:${hostId}`
-    const { draft, dirty, errors, valid, dispatch } = usePolicyDraft({ owner, view, denied })
+    const { draft, dirty, errors, valid, dispatch } = usePolicyDraft({
+        owner,
+        view,
+        denied,
+        writable: writeGranted,
+    })
 
     const announce = (feedback: Feedback) => {
         const show = feedback.severity === 'warning' ? toast.warning : toast.error

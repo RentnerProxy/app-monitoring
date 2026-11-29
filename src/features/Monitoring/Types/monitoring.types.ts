@@ -13,9 +13,13 @@ export interface MonitoringContextValue {
     /** The host locale that formats dates and numbers. */
     readonly locale: string
     readonly formatDateTime: (date: Date | null) => string
+    /** The user's permission keys allow reading monitoring: without them, no read is made. */
+    readonly canRead: boolean
+    /** The user's permission keys allow changing a policy; true while the host sends no keys. */
+    readonly writeGranted: boolean
     /**
-     * Whether the user may change settings. The UI cannot read the user's permission keys, so a
-     * save the platform refused with 403 turns the whole session read-only.
+     * Whether the user may change settings: granted by the keys, and not refused by the platform.
+     * A save refused with 403 turns the session read-only, which also covers a host without keys.
      */
     readonly canWrite: boolean
     readonly denyWrite: () => void

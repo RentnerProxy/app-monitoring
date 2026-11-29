@@ -11,7 +11,7 @@
         "runtimeProfile": "rentnerproxy-linux-v1",
         "platformApi": ">=1.1.0 <2.0.0",
         "appProtocol": ">=1.1.0 <2.0.0",
-        "uiBridge": ">=1.1.0 <2.0.0",
+        "uiBridge": ">=1.2.0 <2.0.0",
         "engineCapabilities": []
     },
     "entrypoint": "bin/app",

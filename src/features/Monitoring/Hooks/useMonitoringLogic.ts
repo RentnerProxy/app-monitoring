@@ -3,6 +3,7 @@ import { useCallback, useMemo, useState } from 'react'
 import { readFrameTarget } from '@/lib/bridge/fragment.ts'
 import { unavailableProblem } from '@/lib/bridge/problem.ts'
 import { createTranslator, formattingLocale } from '@/lib/Language/translate.ts'
+import { uiAccess } from '@/lib/monitoring/access.ts'
 
 import type {
     MonitoringContextValue,
@@ -22,6 +23,7 @@ export function useMonitoringLogic(): MonitoringLogicResult {
     const [selectedHost, setSelectedHost] = useState<string>()
     // The session in which the platform refused a save for a missing write permission.
     const [writeDeniedSession, setWriteDeniedSession] = useState<string>()
+    const access = uiAccess(context?.permissionKeys)
     const locale = formattingLocale(context?.locale, language)
     const t = useMemo(() => createTranslator(language, locale), [language, locale])
     const dateTime = useMemo(
@@ -47,10 +49,25 @@ export function useMonitoringLogic(): MonitoringLogicResult {
             language,
             locale,
             formatDateTime: (date) => (date ? dateTime.format(date) : '—'),
-            canWrite: writeDeniedSession === undefined || writeDeniedSession !== session,
+            canRead: access.read,
+            writeGranted: access.write,
+            canWrite:
+                access.write &&
+                (writeDeniedSession === undefined || writeDeniedSession !== session),
             denyWrite: () => setWriteDeniedSession(session),
         }),
-        [session, ready, call, t, language, locale, dateTime, writeDeniedSession],
+        [
+            session,
+            ready,
+            call,
+            t,
+            language,
+            locale,
+            dateTime,
+            writeDeniedSession,
+            access.read,
+            access.write,
+        ],
     )
 
     let view: MonitoringView = { kind: 'list' }

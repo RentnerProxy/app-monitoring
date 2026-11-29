@@ -3,6 +3,7 @@ import { useEffect, useEffectEvent, useState } from 'react'
 
 import {
     emptyDraft,
+    followPolicy,
     isDraftDirty,
     reduceDraft,
     validateDraft,
@@ -21,17 +22,18 @@ export function usePolicyDraft({
     owner,
     view,
     denied,
+    writable,
 }: {
     owner: string
     view: HostPolicyView | undefined
     denied: boolean
+    /** The user's keys allow writing; losing it discards a dirty draft with a warning. */
+    writable: boolean
 }) {
     const { t } = useMonitoringContext()
     const [stored, setStored] = useState(emptyDraft)
     // Follow the latest policy while rendering: the reducer returns the same draft when nothing changes.
-    let draft = stored
-    if (denied) draft = reduceDraft(draft, { type: 'clear' })
-    else if (view) draft = reduceDraft(draft, { type: 'sync', owner, view })
+    const draft = followPolicy(stored, { owner, view, denied, writable })
     if (draft !== stored) setStored(draft)
 
     const dirty = isDraftDirty(draft)
@@ -45,9 +47,15 @@ export function usePolicyDraft({
     const announceInvalid = useEffectEvent(() => {
         toast.error(t('hostMonitoring.invalid'), { title: t('toast.titles.error') })
     })
+    const announceRevoked = useEffectEvent(() => {
+        toast.warning(t('monitoring.writeRevoked'), { title: t('toast.titles.warning') })
+    })
     useEffect(() => {
         if (draft.conflict) announceConflict()
     }, [draft.conflict])
+    useEffect(() => {
+        if (draft.revocations > 0) announceRevoked()
+    }, [draft.revocations])
     useEffect(() => {
         if (invalidEpisode) announceInvalid()
     }, [invalidEpisode])

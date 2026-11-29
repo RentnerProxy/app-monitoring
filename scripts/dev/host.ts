@@ -89,6 +89,7 @@ function hostDocument(generation: number, fixtures: boolean) {
         ['read', 'Read only'],
         ['none', 'No access'],
     ])}</select></label>
+    <label><input id="send-keys" type="checkbox" checked> Permission keys in context</label>
     <label><input id="app-ready" type="checkbox" checked> App ready</label>
     <button id="replace-frame" type="button">Replace app</button>
     ${fixtures ? '<button id="touch-policy" type="button">Change policy elsewhere</button>' : ''}
@@ -198,6 +199,7 @@ export async function startDevHost({
             APP_ASSET_PREFIX: JSON.stringify(assetPrefix),
             APP_DIALOGS: JSON.stringify(dialogs),
             APP_ROUTES: JSON.stringify(routes),
+            APP_PERMISSION_VARIANTS: JSON.stringify(permissionVariants),
         },
     })
     const [browserScript] = build.outputs

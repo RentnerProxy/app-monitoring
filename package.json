@@ -15,7 +15,7 @@
     },
     "dependencies": {
         "@rentnerkev/toasts": "3.9.1",
-        "@rentnerproxy/app-contracts": "1.4.1",
+        "@rentnerproxy/app-contracts": "1.5.0",
         "@tanstack/charts": "1.5.0",
         "@tanstack/react-query": "5.108.4",
         "@tanstack/react-table": "9.3.1",

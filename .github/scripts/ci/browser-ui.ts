@@ -41,7 +41,9 @@ try {
         await filtersAndOlderChecks(frame)
         await saveWithConflict(page, frame)
         await timeoutAboveTheProbeDeadline(frame)
-        await readOnlyWithoutWrite(page, frame)
+        await readOnlyFromKeys(page, frame)
+        await keysChangeWhileOpen(page, frame)
+        await readOnlyAfterRefusedSave(page, frame)
         await hostTabShowsItsHost(page, frame)
         await localeSwitch(page, frame)
         await noAccess(page, frame)
@@ -179,7 +181,7 @@ async function saveWithConflict(page: Page, frame: FrameLocator) {
     await expect(interval).toHaveValue('60')
     await expect(save).toBeDisabled()
     await interval.fill('75')
-    await expect(frame.getByText('Unsaved changes')).toBeVisible()
+    await expect(frame.getByText('Unsaved changes', { exact: true })).toBeVisible()
     await expect(save).toBeEnabled()
 
     // Another user saves first: the save answers 409 and the newer policy is a conflict.
@@ -193,12 +195,12 @@ async function saveWithConflict(page: Page, frame: FrameLocator) {
     await expect(save).toBeDisabled()
     await frame.getByRole('button', { name: 'Discard changes' }).click()
     await expect(interval).toHaveValue('90')
-    await expect(frame.getByText('Unsaved changes')).toHaveCount(0)
+    await expect(frame.getByText('Unsaved changes', { exact: true })).toHaveCount(0)
 
     await interval.fill('75')
     await save.click()
     await expect(frame.getByText('Monitoring settings saved.')).toBeVisible()
-    await expect(frame.getByText('Unsaved changes')).toHaveCount(0)
+    await expect(frame.getByText('Unsaved changes', { exact: true })).toHaveCount(0)
     await expect(interval).toHaveValue('75')
     await expect(save).toBeDisabled()
     await frame.getByRole('tab', { name: 'Overview' }).click()
@@ -223,15 +225,24 @@ async function timeoutAboveTheProbeDeadline(frame: FrameLocator) {
     await backToHosts(frame)
 }
 
-async function readOnlyWithoutWrite(page: Page, frame: FrameLocator) {
+/** The calls the stub served, by operation. */
+async function calls(page: Page, operationId: string) {
+    const counts: unknown = JSON.parse(
+        (await page.locator('body').getAttribute('data-calls')) ?? '{}',
+    )
+    const count =
+        counts !== null && typeof counts === 'object'
+            ? (counts as Record<string, unknown>)[operationId]
+            : undefined
+    return typeof count === 'number' ? count : 0
+}
+
+async function readOnlyFromKeys(page: Page, frame: FrameLocator) {
+    // The keys of UI bridge 1.2.0 hold no monitoring-write: read-only from the first render.
+    const saves = await calls(page, 'save-host-policy')
     await page.selectOption('#permissions', 'read')
     await openHost(frame, 'down.example.net')
     await frame.getByRole('tab', { name: 'Settings' }).click()
-    await frame.getByLabel('Interval (seconds)').fill('300')
-    await frame.getByRole('button', { name: 'Save changes' }).click()
-    await expect(
-        frame.getByText('You are not allowed to change the monitoring settings.'),
-    ).toBeVisible()
     await expect(
         frame.getByText('You can view these settings, but you may not change them.'),
     ).toBeVisible()
@@ -245,6 +256,60 @@ async function readOnlyWithoutWrite(page: Page, frame: FrameLocator) {
     await expect(frame.getByText('Monitoring has not been configured.').first()).toBeVisible()
     await expect(frame.getByRole('button', { name: 'Configure monitoring' })).toHaveCount(0)
     await backToHosts(frame)
+    equal(await calls(page, 'save-host-policy'), saves, 'A read-only user saved')
+    await page.selectOption('#permissions', 'write')
+}
+
+async function keysChangeWhileOpen(page: Page, frame: FrameLocator) {
+    await openHost(frame, 'down.example.net')
+    await frame.getByRole('tab', { name: 'Settings' }).click()
+    const interval = frame.getByLabel('Interval (seconds)')
+    const revoked = frame.getByText(
+        'Your permission to change the monitoring settings was removed.',
+        { exact: false },
+    )
+    await interval.fill('300')
+    await expect(frame.getByText('Unsaved changes', { exact: true })).toBeVisible()
+    // Write access goes away while the draft is dirty: the draft is discarded, and the user told.
+    await page.selectOption('#permissions', 'read')
+    await expect(revoked).toBeVisible()
+    await expect(frame.getByRole('button', { name: 'Save changes' })).toHaveCount(0)
+    await expect(frame.getByText('Unsaved changes', { exact: true })).toHaveCount(0)
+    // Back with write access, the form shows the stored settings again.
+    await page.selectOption('#permissions', 'write')
+    await expect(interval).toHaveValue('60')
+    await expect(frame.getByRole('button', { name: 'Save changes' })).toBeDisabled()
+    // Read and write go away together while the draft is dirty: the denial, and the notice too.
+    await expect(revoked).toHaveCount(0, { timeout: 20_000 })
+    await interval.fill('240')
+    await expect(frame.getByText('Unsaved changes', { exact: true })).toBeVisible()
+    await page.selectOption('#permissions', 'none')
+    await expect(frame.getByText('You do not have permission to view monitoring.')).toBeVisible()
+    await expect(revoked).toBeVisible()
+    await page.selectOption('#permissions', 'write')
+    await expect(frame.getByRole('tab', { name: 'Settings' })).toBeVisible()
+    await frame.getByRole('tab', { name: 'Overview' }).click()
+    await backToHosts(frame)
+}
+
+async function readOnlyAfterRefusedSave(page: Page, frame: FrameLocator) {
+    // A host without keys (older than UI bridge 1.2.0): the UI learns from the platform's 403.
+    await page.locator('#send-keys').uncheck()
+    await page.selectOption('#permissions', 'read')
+    await openHost(frame, 'down.example.net')
+    await frame.getByRole('tab', { name: 'Settings' }).click()
+    await frame.getByLabel('Interval (seconds)').fill('300')
+    await frame.getByRole('button', { name: 'Save changes' }).click()
+    await expect(
+        frame.getByText('You are not allowed to change the monitoring settings.'),
+    ).toBeVisible()
+    await expect(
+        frame.getByText('You can view these settings, but you may not change them.'),
+    ).toBeVisible()
+    await expect(frame.getByRole('button', { name: 'Save changes' })).toHaveCount(0)
+    await frame.getByRole('tab', { name: 'Overview' }).click()
+    await backToHosts(frame)
+    await page.locator('#send-keys').check()
     await page.selectOption('#permissions', 'write')
 }
 
@@ -294,10 +359,18 @@ async function localeSwitch(page: Page, frame: FrameLocator) {
 }
 
 async function noAccess(page: Page, frame: FrameLocator) {
+    // Keys without monitoring-read: the denial shows up front and no operation is called.
+    const denial = frame.getByText('You do not have permission to view monitoring.')
     await page.selectOption('#permissions', 'none')
+    await expect(denial).toBeVisible()
+    const before = await page.locator('body').getAttribute('data-app-rpcs')
     await page.getByRole('button', { name: 'Replace app' }).click()
-    await expect(frame.getByText('You do not have permission to view monitoring.')).toBeVisible()
+    await expect(denial).toBeVisible()
     await page.selectOption('#slot', 'navigation')
-    await expect(frame.getByText('You do not have permission to view monitoring.')).toBeVisible()
+    await expect(denial).toBeVisible()
+    await expect(frame.getByRole('table')).toHaveCount(0)
+    const after = await page.locator('body').getAttribute('data-app-rpcs')
+    equal(after, before, 'A user without access called the app')
     await page.selectOption('#permissions', 'write')
+    await expect(frame.getByRole('row', { name: /app\.example\.net/u })).toBeVisible()
 }

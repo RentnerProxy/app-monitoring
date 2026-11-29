@@ -55,7 +55,7 @@ async function withPlatform(run: (platform: Platform) => Promise<void>, capabili
         installationId,
         generation: 1,
         runtimeProfile: app.requires.runtimeProfile,
-        versions: { appProtocol: '1.1.0', platformApi: '1.1.0', uiBridge: '1.1.0' },
+        versions: { appProtocol: '1.1.0', platformApi: '1.1.0', uiBridge: '1.2.0' },
         capabilities,
     })
     const core = startDevCore({ socket, credential, context })
@@ -271,7 +271,7 @@ linuxTest('A repeatable call is repeated when its response is lost while it arri
             installationId,
             generation: 1,
             runtimeProfile: app.requires.runtimeProfile,
-            versions: { appProtocol: '1.1.0', platformApi: '1.1.0', uiBridge: '1.1.0' },
+            versions: { appProtocol: '1.1.0', platformApi: '1.1.0', uiBridge: '1.2.0' },
             capabilities: grants,
         }),
     )

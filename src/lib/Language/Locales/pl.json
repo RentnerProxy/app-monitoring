@@ -146,6 +146,7 @@
         "domainInvalid": "Wybierz dokładną domenę tego hosta.",
         "readOnly": "Możesz wyświetlać te ustawienia, ale nie możesz ich zmieniać.",
         "writeDenied": "Nie masz uprawnień do zmiany ustawień monitorowania.",
+        "writeRevoked": "Twoje uprawnienie do zmiany ustawień monitorowania zostało cofnięte. Niezapisane zmiany zostały odrzucone.",
         "hostNotFound": "Aplikacja nie zna tego hosta proxy. Mógł zostać usunięty.",
         "missingHost": "Ta karta nie otrzymała prawidłowego hosta proxy.",
         "rateLimited": "Zbyt wiele jednoczesnych żądań. Spróbuj ponownie za chwilę.",

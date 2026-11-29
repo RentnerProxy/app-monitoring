@@ -31,7 +31,7 @@ async function withPorts(
             installationId: 'monitoring-fixture',
             generation: 1,
             runtimeProfile: app.requires.runtimeProfile,
-            versions: { appProtocol: '1.1.0', platformApi: '1.1.0', uiBridge: '1.1.0' },
+            versions: { appProtocol: '1.1.0', platformApi: '1.1.0', uiBridge: '1.2.0' },
             capabilities,
         }),
     })
