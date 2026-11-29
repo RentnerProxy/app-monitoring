@@ -3,7 +3,12 @@ import { expect, test } from 'bun:test'
 import openapi from '../../../../api/openapi.json'
 import { validateJson } from '../../../lib/json-schema.ts'
 import { locales } from '../../../lib/Language/translate.ts'
-import { readOverviewPage, summarize } from '../../../lib/monitoring/overview.ts'
+import {
+    readOverviewPage,
+    readOverviewPages,
+    ReadRevokedError,
+    summarize,
+} from '../../../lib/monitoring/overview.ts'
 import type { OverviewHost } from '../../../lib/monitoring/Types/views.types.ts'
 
 const page = {
@@ -136,4 +141,55 @@ test('A host that is not monitored counts only as a host', () => {
         unknown: 0,
         stale: 0,
     })
+})
+
+function hostPage(hostId: string, nextCursor: string | null) {
+    return { hosts: [{ ...page.hosts[0], hostId }], nextCursor }
+}
+
+test('Every overview page is read while the user may read', async () => {
+    const cursors: unknown[] = []
+    const hosts = await readOverviewPages({
+        call: async (payload) => {
+            cursors.push(payload.cursor)
+            return payload.cursor === undefined ? hostPage('a', 'next') : hostPage('b', null)
+        },
+        canRead: () => true,
+        pageLimit: 100,
+        maxPages: 12,
+    })
+    expect(hosts.map((host) => host.hostId)).toEqual(['a', 'b'])
+    expect(cursors).toEqual([undefined, 'next'])
+})
+
+test('Revoked read access stops the page loop before the next request', async () => {
+    let readable = true
+    let calls = 0
+    const reading = readOverviewPages({
+        call: async () => {
+            calls += 1
+            // The keys change while the first page is on its way.
+            readable = false
+            return hostPage('a', 'next')
+        },
+        canRead: () => readable,
+        pageLimit: 100,
+        maxPages: 12,
+    })
+    await expect(reading).rejects.toBeInstanceOf(ReadRevokedError)
+    expect(calls).toBe(1)
+    // Without read access nothing is requested at all.
+    calls = 0
+    await expect(
+        readOverviewPages({
+            call: async () => {
+                calls += 1
+                return hostPage('a', null)
+            },
+            canRead: () => false,
+            pageLimit: 100,
+            maxPages: 12,
+        }),
+    ).rejects.toBeInstanceOf(ReadRevokedError)
+    expect(calls).toBe(0)
 })

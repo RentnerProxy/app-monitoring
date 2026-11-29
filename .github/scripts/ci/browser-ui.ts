@@ -264,24 +264,28 @@ async function keysChangeWhileOpen(page: Page, frame: FrameLocator) {
     await openHost(frame, 'down.example.net')
     await frame.getByRole('tab', { name: 'Settings' }).click()
     const interval = frame.getByLabel('Interval (seconds)')
+    const revoked = frame.getByText(
+        'Your permission to change the monitoring settings was removed.',
+        { exact: false },
+    )
     await interval.fill('300')
     await expect(frame.getByText('Unsaved changes', { exact: true })).toBeVisible()
     // Write access goes away while the draft is dirty: the draft is discarded, and the user told.
     await page.selectOption('#permissions', 'read')
-    await expect(
-        frame.getByText('Your permission to change the monitoring settings was removed.', {
-            exact: false,
-        }),
-    ).toBeVisible()
+    await expect(revoked).toBeVisible()
     await expect(frame.getByRole('button', { name: 'Save changes' })).toHaveCount(0)
     await expect(frame.getByText('Unsaved changes', { exact: true })).toHaveCount(0)
     // Back with write access, the form shows the stored settings again.
     await page.selectOption('#permissions', 'write')
     await expect(interval).toHaveValue('60')
     await expect(frame.getByRole('button', { name: 'Save changes' })).toBeDisabled()
-    // Read access goes away: the view shows the denial and reads nothing more.
+    // Read and write go away together while the draft is dirty: the denial, and the notice too.
+    await expect(revoked).toHaveCount(0, { timeout: 20_000 })
+    await interval.fill('240')
+    await expect(frame.getByText('Unsaved changes', { exact: true })).toBeVisible()
     await page.selectOption('#permissions', 'none')
     await expect(frame.getByText('You do not have permission to view monitoring.')).toBeVisible()
+    await expect(revoked).toBeVisible()
     await page.selectOption('#permissions', 'write')
     await expect(frame.getByRole('tab', { name: 'Settings' })).toBeVisible()
     await frame.getByRole('tab', { name: 'Overview' }).click()

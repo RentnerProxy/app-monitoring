@@ -8,6 +8,7 @@ import {
     draftValues,
     eligibleDomains,
     emptyDraft,
+    followPolicy,
     isDraftDirty,
     isDraftValid,
     reduceDraft,
@@ -232,4 +233,40 @@ test('The expected status hint says what the classification does', () => {
     expect(classifyProbeOutcome(probe(204), 204)?.status).toBe('healthy')
     expect(classifyProbeOutcome(probe(200), 204)?.status).toBe('unhealthy')
     expect(classifyProbeOutcome(probe(301), 302)?.status).toBe('unhealthy')
+})
+
+function follow(
+    draft: PolicyDraft,
+    access: { denied: boolean; writable: boolean },
+    version: string | null = 'v1',
+) {
+    return followPolicy(draft, { owner, view: view(version), ...access })
+}
+
+test('A dirty draft that loses write access is discarded and counted once', () => {
+    const dirty = edit(synced('v1'), '90')
+    const revoked = follow(dirty, { denied: false, writable: false })
+    expect(revoked.revocations).toBe(1)
+    expect(isDraftDirty(revoked)).toBe(false)
+    expect(revoked.values.intervalSeconds).toBe(String(settings.intervalSeconds))
+    // The next renders without write access change nothing more.
+    expect(follow(revoked, { denied: false, writable: false })).toBe(revoked)
+    // A clean draft has nothing to discard.
+    const clean = synced('v1')
+    expect(follow(clean, { denied: false, writable: false })).toBe(clean)
+})
+
+test('Losing read and write together still counts the discarded draft', () => {
+    const dirty = edit(synced('v1'), '90')
+    const gone = follow(dirty, { denied: true, writable: false })
+    expect(gone.revocations).toBe(1)
+    expect(gone.owner).toBeNull()
+    expect(gone.values).toEqual(emptyDraft().values)
+    // Losing only read erases the draft without a discard notice.
+    expect(follow(dirty, { denied: true, writable: true }).revocations).toBe(0)
+    // Read and write back: a new draft, and the count stays.
+    expect(follow(gone, { denied: false, writable: true })).toMatchObject({
+        ready: true,
+        revocations: 1,
+    })
 })

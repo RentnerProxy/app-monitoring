@@ -90,7 +90,12 @@ export function useHostDetailLogic({
     const denied = !canRead || (nextDenied !== undefined && nextDenied === session)
     const view = denied ? undefined : policyQuery.data
     const owner = `${session}:${hostId}`
-    const { draft, dirty, errors, valid, dispatch } = usePolicyDraft({ owner, view, denied })
+    const { draft, dirty, errors, valid, dispatch } = usePolicyDraft({
+        owner,
+        view,
+        denied,
+        writable: writeGranted,
+    })
 
     const announce = (feedback: Feedback) => {
         const show = feedback.severity === 'warning' ? toast.warning : toast.error
@@ -144,16 +149,6 @@ export function useHostDetailLogic({
         policyQuery.data === undefined &&
         !denied &&
         !hasProblemStatus(policyQuery.error, 404)
-    // Write access taken away while the view is open: an unsaved draft can no longer be saved.
-    const discardRevokedDraft = useEffectEvent(() => {
-        if (!dirty || !policyQuery.data) return
-        dispatch({ type: 'discard', view: policyQuery.data })
-        toast.warning(t('monitoring.writeRevoked'), { title: t('toast.titles.warning') })
-    })
-    useEffect(() => {
-        if (!writeGranted) discardRevokedDraft()
-    }, [writeGranted])
-
     const announceLoadError = useEffectEvent(() =>
         announce(problemFeedback(policyQuery.error, 'load')),
     )

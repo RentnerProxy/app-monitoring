@@ -37,6 +37,8 @@ export interface PolicyDraft {
     /** The policy changed elsewhere while the draft was dirty: saving waits for a discard. */
     readonly conflict: boolean
     readonly ready: boolean
+    /** How many dirty drafts were discarded because write access went away; each is announced. */
+    readonly revocations: number
 }
 
 export type DraftEvent =
@@ -48,3 +50,5 @@ export type DraftEvent =
     /** A save finished; it resets only the draft it was started from. */
     | { readonly type: 'saved'; readonly owner: string | null; readonly view: HostPolicyView }
     | { readonly type: 'clear' }
+    /** Write access went away: a dirty draft is discarded to the latest policy, or erased. */
+    | { readonly type: 'revoke'; readonly view: HostPolicyView | undefined }

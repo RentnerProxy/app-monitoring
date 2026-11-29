@@ -106,7 +106,15 @@ export function startingSettings(view: HostPolicyView): MonitoringSettings {
 
 export function emptyDraft(): PolicyDraft {
     const values = draftValues({ ...MONITORING_DEFAULTS, domain: '' })
-    return { owner: null, baseVersion: null, saved: values, values, conflict: false, ready: false }
+    return {
+        owner: null,
+        baseVersion: null,
+        saved: values,
+        values,
+        conflict: false,
+        ready: false,
+        revocations: 0,
+    }
 }
 
 export function isDraftDirty(draft: PolicyDraft) {
@@ -126,7 +134,28 @@ function startDraft(owner: string | null, view: HostPolicyView): PolicyDraft {
         values,
         conflict: false,
         ready: true,
+        revocations: 0,
     }
+}
+
+/**
+ * The draft for the latest policy and the user's access while rendering. Losing write access
+ * discards a dirty draft before a lost read erases it, so the discard is counted (and announced)
+ * also when both go in the same context update.
+ */
+export function followPolicy(
+    draft: PolicyDraft,
+    {
+        owner,
+        view,
+        denied,
+        writable,
+    }: { owner: string; view: HostPolicyView | undefined; denied: boolean; writable: boolean },
+): PolicyDraft {
+    let next = draft
+    if (!writable) next = reduceDraft(next, { type: 'revoke', view: denied ? undefined : view })
+    if (denied) return reduceDraft(next, { type: 'clear' })
+    return view ? reduceDraft(next, { type: 'sync', owner, view }) : next
 }
 
 /**
@@ -134,6 +163,14 @@ function startDraft(owner: string | null, view: HostPolicyView): PolicyDraft {
  * base version, and a policy that changed under it becomes a conflict until the user discards.
  */
 export function reduceDraft(draft: PolicyDraft, event: DraftEvent): PolicyDraft {
+    const next = nextDraft(draft, event)
+    // Every draft keeps the count of discarded drafts, so a later reset cannot hide one.
+    if (next === draft) return draft
+    const revocations = draft.revocations + (event.type === 'revoke' ? 1 : 0)
+    return next.revocations === revocations ? next : { ...next, revocations }
+}
+
+function nextDraft(draft: PolicyDraft, event: DraftEvent): PolicyDraft {
     switch (event.type) {
         case 'sync': {
             const version = event.view.policy?.version ?? null
@@ -157,6 +194,9 @@ export function reduceDraft(draft: PolicyDraft, event: DraftEvent): PolicyDraft 
             return event.owner === draft.owner ? startDraft(draft.owner, event.view) : draft
         case 'clear':
             return draft.owner === null ? draft : emptyDraft()
+        case 'revoke':
+            if (!isDraftDirty(draft)) return draft
+            return event.view ? startDraft(draft.owner, event.view) : emptyDraft()
         default: {
             const unexpected: never = event
             throw new Error('Unexpected draft event', { cause: unexpected })
