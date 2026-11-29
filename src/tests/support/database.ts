@@ -18,7 +18,8 @@ export function queryAdminUrl(url: string) {
         admin.searchParams.set('user', decodeURIComponent(admin.username) || 'postgres')
     }
     if (!admin.searchParams.has('dbname')) {
-        admin.searchParams.set('dbname', admin.pathname.slice(1) || 'postgres')
+        // The pathname keeps its percent encoding; the parameter is encoded again when set.
+        admin.searchParams.set('dbname', decodeURIComponent(admin.pathname.slice(1)) || 'postgres')
     }
     return admin.href
 }

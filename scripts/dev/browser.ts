@@ -125,11 +125,16 @@ function openBridge(nextGeneration: number) {
             for (const port of event.ports) port.close()
             fail()
         }
-        // A frame that announced itself gets the full deadline to connect, however late it did.
-        clearTimeout(handshakeTimeout)
-        handshakeTimeout = window.setTimeout(fail, handshakeMs)
+        // A frame that announced itself gets the full deadline to finish loading, however late it
+        // announced itself.
+        restartHandshake()
         control.start()
         bootstrap()
+    }
+
+    function restartHandshake() {
+        clearTimeout(handshakeTimeout)
+        handshakeTimeout = window.setTimeout(fail, handshakeMs)
     }
 
     function receiveLoad() {
@@ -143,6 +148,8 @@ function openBridge(nextGeneration: number) {
 
     function bootstrap() {
         if (!loaded || !control || session || closed) return
+        // The connect deadline starts with the bootstrap, after both ready and load arrived.
+        restartHandshake()
         const channel = new MessageChannel()
         session = channel.port1
         session.onmessageerror = fail

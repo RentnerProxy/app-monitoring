@@ -44,6 +44,8 @@ interface Platform {
     core: ReturnType<typeof startDevCore>
     client: PlatformClient
     connect: (scope: { generation?: number; credential?: string }) => PlatformClient
+    /** Send a raw request to core.sock with the credential and scope of generation 1. */
+    send: (path: string, init: RequestInit) => Promise<Response>
 }
 
 async function withPlatform(run: (platform: Platform) => Promise<void>, capabilities = grants) {
@@ -66,8 +68,19 @@ async function withPlatform(run: (platform: Platform) => Promise<void>, capabili
             installationId,
             generation: scope.generation ?? 1,
         })
+    const send: Platform['send'] = (path, init) =>
+        fetch('http://localhost' + path, {
+            ...init,
+            unix: socket,
+            headers: {
+                ...(init.headers as Record<string, string>),
+                Authorization: 'Bearer ' + credential,
+                'X-App-Installation': installationId,
+                'X-App-Generation': '1',
+            },
+        })
     try {
-        await run({ core, client: connect({}), connect })
+        await run({ core, client: connect({}), connect, send })
     } finally {
         await core.stop()
         await rm(directory, { recursive: true, force: true })
@@ -226,6 +239,36 @@ linuxTest('A stale generation (412) stops calls and the event stream', () =>
 
         const stale = await problemOf(client.call('getPlatformContext'))
         expect(stale.problem.status).toBe(412)
+    }),
+)
+
+linuxTest('A change whose body arrives after a supersede does not apply', () =>
+    withPlatform(async ({ core, send }) => {
+        const body = new TextEncoder().encode(JSON.stringify(notification))
+        const half = Math.floor(body.length / 2)
+        const rest = Promise.withResolvers<void>()
+        const response = send('/platform/v1/notifications', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Idempotency-Key': newIdempotencyKey() },
+            // The headers pass the generation check; the rest of the body follows the supersede.
+            body: new ReadableStream<Uint8Array>({
+                async start(controller) {
+                    controller.enqueue(body.subarray(0, half))
+                    await rest.promise
+                    controller.enqueue(body.subarray(half))
+                    controller.close()
+                },
+            }),
+            signal: AbortSignal.timeout(5_000),
+        })
+        // Supersede only once the stub passed its first generation check and reads the body.
+        while (core.bodyReads() === 0) await Bun.sleep(5)
+        core.supersede()
+        rest.resolve()
+        const stale = await response
+        expect(stale.status).toBe(412)
+        expect(await stale.json()).toMatchObject({ status: 412, code: 'staleGeneration' })
+        expect(core.notifications).toStrictEqual([])
     }),
 )
 

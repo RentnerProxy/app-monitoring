@@ -137,9 +137,11 @@ test.skipIf(process.platform !== 'linux' || !adminUrl)(
                 launcher: 'candidate',
             })
             try {
+                // The runtime's private URL file exists while the app runs.
+                if (!second.databaseUrlFile) throw new Error('The runtime has no app database')
                 database = new SQL({
                     adapter: 'postgres',
-                    url: (await Bun.file(join(dataDirectory, 'database-url')).text()).trim(),
+                    url: (await Bun.file(second.databaseUrlFile).text()).trim(),
                     max: 1,
                 })
                 // The engine runs again: the checks are due, and the outage's host still is down.

@@ -61,6 +61,11 @@ test('The admin URL keeps the identity parameters it already has', () => {
         'ci_admin',
         'main',
     ])
+    // The user and database of the URL are percent-decoded once, not encoded twice.
+    expect(identity('postgres://ci%20admin@db.example/ci%20main')).toStrictEqual([
+        'ci admin',
+        'ci main',
+    ])
 })
 
 test.skipIf(!adminUrl)(
