@@ -62,8 +62,7 @@ function isPeriod(value: string | null): value is HistoryPeriod {
  * until the platform denies a read.
  */
 export function useHostDialogLogic({ hostId }: HostDialogProps): HostDialogLogicResult {
-    const { session, ready, call, toast, t, canRead, canWrite, denyWrite } =
-        useMonitoringContext()
+    const { session, ready, call, toast, t, canRead, canWrite, denyWrite } = useMonitoringContext()
     const queryClient = useQueryClient()
     const [tab, setTab] = useState<HostDialogTab>('overview')
     const policyKey = useMemo(() => ['policy', session, hostId] as const, [session, hostId])
@@ -95,7 +94,8 @@ export function useHostDialogLogic({ hostId }: HostDialogProps): HostDialogLogic
     const [pinned, setPinned] = useState<SettingsFormSnapshot>()
     const [draft, setDraft] = useState<SettingsFormValues>()
     const shown = pinned ?? latest
-    const conflict = pinned !== undefined && latest !== undefined && pinned.version !== latest.version
+    const conflict =
+        pinned !== undefined && latest !== undefined && pinned.version !== latest.version
 
     const announce = (feedback: Feedback) =>
         toast({

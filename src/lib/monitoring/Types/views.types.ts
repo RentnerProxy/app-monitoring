@@ -88,4 +88,3 @@ export interface HistoryView {
 
 export type HistoryStatus = 'all' | MonitoringState
 export type HistoryPeriod = 'recent' | 'hour' | 'day' | 'week'
-

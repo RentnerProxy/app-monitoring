@@ -149,7 +149,10 @@ export function checkRows(samples: readonly SampleView[], t: Translate) {
         cells: {
             'checked-at': { time: sample.checkedAt.toISOString() },
             status: {
-                badge: { tone: availabilityTones[sample.status], label: stateLabel(t, sample.status) },
+                badge: {
+                    tone: availabilityTones[sample.status],
+                    label: stateLabel(t, sample.status),
+                },
             },
             duration:
                 sample.durationMs === null

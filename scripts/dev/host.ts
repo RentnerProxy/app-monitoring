@@ -1,7 +1,6 @@
 import { join } from 'node:path'
 
 import openapi from '../../api/openapi.json'
-import app from '../../app.config.json'
 import { isRecord, isRecordId } from '../../src/lib/guards.ts'
 
 import type { DevHost, DevProbeScript } from './core.ts'
@@ -79,11 +78,11 @@ function hostDocument(generation: number, fixtures: boolean) {
 </head>
 <body data-installation-id="${installationId}" data-installation-generation="${generation}">
     <h1>Monitoring app development</h1>
-    <p>Local Platform stub${fixtures ? ' with fixture operations' : ''}</p>
+    <p>Local Platform stub${fixtures ? ' with fixture operations' : ''}. The app draws its dialog with the platform's UI kit, so this frame stays empty: preview it at <code>/dev/app-ui</code> of a platform dev server with <code>APP_UI_DEV_API</code> set to this stub's <code>/dev/v1/platform-call</code>.</p>
     <label>Theme <select id="theme"><option value="light">Light</option><option value="dark">Dark</option></select></label>
     <label>Language <select id="locale">${options(locales)}</select></label>
     <label>Route <select id="route">${options(routes.map((route) => [route, route]))}</select></label>
-    <label>Slot <select id="slot">${options(app.ui.slots.map((slot) => [slot, slot]))}</select></label>
+    <label>Slot <select id="slot">${options([['proxyHostTab', 'Host row action']])}</select></label>
     <label>Host ID <input id="host-id" value="host-app" size="16"></label>
     <label>Permissions <select id="permissions">${options([
         ['write', 'Read and write'],
@@ -234,6 +233,9 @@ export async function startDevHost({
                 if (request.headers.get('Host') !== host) return new Response(null, { status: 403 })
                 const { pathname, search } = new URL(request.url)
                 if (search) return new Response(null, { status: 404 })
+                if (pathname === '/dev/v1/platform-call') {
+                    return Response.json(await platformCall(request), { headers: securityHeaders })
+                }
                 if (pathname === '/dev/v1/call' || pathname === '/dev/v1/touch-policy') {
                     if (
                         request.method !== 'POST' ||
@@ -313,6 +315,38 @@ export async function startDevHost({
     } catch (error) {
         await runtime?.stop()
         throw error
+    }
+
+    /**
+     * An operation the platform dev server forwards from its app UI preview (`/dev/app-ui` with
+     * `APP_UI_DEV_API`). Only a server may call this: a browser request carries `Origin` or
+     * `Sec-Fetch-Site`. The preview user's keys are checked like the platform checks them.
+     */
+    async function platformCall(request: Request) {
+        if (
+            request.method !== 'POST' ||
+            request.headers.has('Origin') ||
+            request.headers.has('Sec-Fetch-Site') ||
+            request.headers.get('Content-Type') !== 'application/json'
+        ) {
+            return problem(403, 'scopeDenied', 'Only the platform dev server may call this.')
+        }
+        const value: unknown = await request.json().catch(() => null)
+        if (
+            !isRecord(value) ||
+            !isRecordId(value.operationId) ||
+            !isRecordId(value.idempotencyKey) ||
+            !isRecord(value.payload) ||
+            !Array.isArray(value.permissionKeys) ||
+            !value.permissionKeys.every((key) => typeof key === 'string')
+        ) {
+            return problem(400, 'invalidRequest', 'Invalid app UI request.')
+        }
+        const key = permissionKey(value.operationId)
+        if (key === undefined) return problem(404, 'notFound', 'This app UI is unavailable.')
+        if (!value.permissionKeys.includes(key))
+            return problem(403, 'scopeDenied', 'App UI access is forbidden.')
+        return call(value.operationId, value.payload, value.idempotencyKey)
     }
 
     async function call(

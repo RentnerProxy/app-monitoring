@@ -42,7 +42,6 @@ function view(version: string | null, overrides: Partial<PolicyView['settings']>
     } satisfies HostPolicyView
 }
 
-
 test('Only exact domains can be monitored, never a wildcard', () => {
     expect(eligibleDomains(domains)).toEqual(['app.example.net', 'www.example.net'])
     expect(eligibleDomains(['*.example.net', 'Upper.example.net', 'bad_.example.net'])).toEqual([])

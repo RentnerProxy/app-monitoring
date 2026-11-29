@@ -36,6 +36,36 @@ let generation = 0
 let requests = 0
 /** Calls by operation, for browser tests that prove a view made none. */
 const calls: Record<string, number> = {}
+/** What the app drew through the UI kit, for browser tests: record count, elements, dialog title. */
+const remote = { records: 0, elements: new Set<string>(), dialogs: new Set<string>(), heading: '' }
+
+function collectRemote(node: unknown) {
+    if (!isRecord(node) || typeof node.element !== 'string' || typeof node.id !== 'string') return
+    remote.elements.add(node.element)
+    if (node.element === 'ui-dialog') {
+        remote.dialogs.add(node.id)
+        if (isRecord(node.properties) && typeof node.properties.heading === 'string')
+            remote.heading = node.properties.heading
+    }
+    if (Array.isArray(node.children)) for (const child of node.children) collectRemote(child)
+}
+
+function receiveRemote(records: unknown[]) {
+    for (const record of records) {
+        if (!Array.isArray(record)) continue
+        if (record[0] === 0) collectRemote(record[2])
+        else if (
+            record[0] === 3 &&
+            record[2] === 'heading' &&
+            remote.dialogs.has(String(record[1]))
+        )
+            remote.heading = String(record[3])
+    }
+    remote.records += records.length
+    document.body.dataset.remoteRecords = String(remote.records)
+    document.body.dataset.remoteElements = [...remote.elements].toSorted().join(' ')
+    document.body.dataset.remoteHeading = remote.heading
+}
 let bridge: ReturnType<typeof openBridge> | undefined
 
 function openBridge(nextGeneration: number) {
@@ -179,6 +209,10 @@ function openBridge(nextGeneration: number) {
                 clearTimeout(handshakeTimeout)
                 sendContext()
             }
+            return
+        }
+        if (message.type === 'remote:mutate' && Array.isArray(message.records)) {
+            receiveRemote(message.records)
             return
         }
         if (
