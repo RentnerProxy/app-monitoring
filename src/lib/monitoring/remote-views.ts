@@ -191,7 +191,11 @@ export function outageRows(outages: readonly OutageView[], t: Translate) {
                     outage.closedReason === null
                         ? { tone: 'negative' as const, label: t('hostMonitoring.openIncident') }
                         : {
-                              tone: 'neutral' as const,
+                              // A recovered outage ended well; one closed by a change ended unseen.
+                              tone:
+                                  outage.closedReason === 'recovered'
+                                      ? ('positive' as const)
+                                      : ('paused' as const),
                               label: t(`hostMonitoring.closures.${outage.closedReason}`),
                           },
             },
