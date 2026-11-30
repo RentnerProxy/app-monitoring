@@ -21,7 +21,7 @@ jobs:
     candidate:
         name: Candidate
         # A full commit SHA of Marketplace main; the callee refuses any other reference.
-        uses: RentnerProxy/marketplace/.github/workflows/app-candidate.yml@e595566410957e2a72b51dc25ff6373cbd948648 # main, App SDK 1.5.0
+        uses: RentnerProxy/marketplace/.github/workflows/app-candidate.yml@5306a2ea1726208b9685d3152fa608cc17dbff3c # main, App SDK 1.8.0
         permissions:
             contents: read
         with:
