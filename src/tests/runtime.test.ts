@@ -27,7 +27,7 @@ test.skipIf(process.platform !== 'linux')(
                     installationId: first.installationId,
                     generation: first.generation,
                     runtimeProfile: app.requires.runtimeProfile,
-                    versions: { appProtocol: '1.1.0', platformApi: '1.1.0', uiBridge: '1.2.0' },
+                    versions: { appProtocol: '1.1.0', platformApi: '1.1.0', uiBridge: '1.3.0' },
                     capabilities: app.capabilities,
                 })
                 const deniedContext = await first.fetchCore({ credential: 'a'.repeat(43) })

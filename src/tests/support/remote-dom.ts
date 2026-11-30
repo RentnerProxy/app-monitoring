@@ -1,5 +1,7 @@
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
+let registered = false
+
 /**
  * The DOM the remote UI tests run in. Call before `@rentnerproxy/app-ui` loads: Remote DOM's
  * elements extend HTMLElement, and its mutation observer extends MutationObserver.
@@ -12,6 +14,7 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 export function registerRemoteDom(url = 'https://platform.test/__app-ui/frame/index.html') {
     if (GlobalRegistrator.isRegistered) return
     GlobalRegistrator.register({ url })
+    registered = true
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
     const Native = globalThis.MutationObserver
     globalThis.MutationObserver = class extends Native {
@@ -39,4 +42,14 @@ export function registerRemoteDom(url = 'https://platform.test/__app-ui/frame/in
             )
         }
     }
+}
+
+/**
+ * Give the globals back after the remote UI tests. `bun test` runs every file in one process, and
+ * the runtime tests that follow need Bun's own fetch, timers and sockets, not happy-dom's.
+ */
+export async function unregisterRemoteDom() {
+    if (!registered || !GlobalRegistrator.isRegistered) return
+    registered = false
+    await GlobalRegistrator.unregister()
 }

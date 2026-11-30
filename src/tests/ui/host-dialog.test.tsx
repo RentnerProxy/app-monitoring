@@ -1,6 +1,6 @@
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterAll, afterEach, describe, expect, test } from 'bun:test'
 
-import { registerRemoteDom } from '../support/remote-dom.ts'
+import { registerRemoteDom, unregisterRemoteDom } from '../support/remote-dom.ts'
 
 // The DOM must exist before the app and its UI kit elements load.
 registerRemoteDom()
@@ -86,6 +86,8 @@ afterEach(async () => {
     platform = undefined
     document.body.innerHTML = ''
 })
+
+afterAll(unregisterRemoteDom)
 
 async function open(options: Parameters<typeof openMonitoring>[0]) {
     platform = await openMonitoring(options)
