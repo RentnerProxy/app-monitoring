@@ -177,6 +177,8 @@ export function outageColumns(t: Translate) {
             kind: 'time' as const,
         },
         { id: 'recovered-at', header: t('hostMonitoring.recoveredAt'), kind: 'time' as const },
+        // An outage ended by a change of the policy has a closing time but no recovery.
+        { id: 'closed-at', header: t('hostMonitoring.closedAt'), kind: 'time' as const },
         { id: 'cause', header: t('monitoring.failureCode'), kind: 'text' as const },
     ]
 }
@@ -203,6 +205,7 @@ export function outageRows(outages: readonly OutageView[], t: Translate) {
             'detected-at': time(outage.detectedAt),
             'recovery-started-at': time(outage.recoveryStartedAt),
             'recovered-at': time(outage.recoveredAt),
+            'closed-at': time(outage.closedAt),
             cause: t(`hostMonitoring.codes.${outage.failureCode}`),
         },
     }))

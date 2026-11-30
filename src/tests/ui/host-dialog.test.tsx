@@ -274,6 +274,8 @@ describe('Monitoring in the platform dialog', () => {
             'Configure monitoring',
         )
         const items = remote.all('ui-description-item').map((item) => item.properties.label)
+        expect(items).toContain('Enable monitoring')
+        expect(remote.find('ui-badge', { label: 'On' }).properties.tone).toBe('positive')
         expect(items).toContain('Interval (seconds)')
         expect(items).toContain('Domain')
         expect(remote.text()).toContain('You can view these settings, but you may not change them.')

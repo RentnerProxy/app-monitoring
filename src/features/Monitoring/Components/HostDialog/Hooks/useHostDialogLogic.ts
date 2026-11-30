@@ -93,6 +93,13 @@ export function useHostDialogLogic({ hostId }: HostDialogProps): HostDialogLogic
     const latest = useMemo(() => (view ? settingsFormSnapshot(view) : undefined), [view])
     const [pinned, setPinned] = useState<SettingsFormSnapshot>()
     const [draft, setDraft] = useState<SettingsFormValues>()
+    // Unsaved edits belong to the session they were made in; a new session starts over.
+    const [editedIn, setEditedIn] = useState(session)
+    if (editedIn !== session) {
+        setEditedIn(session)
+        setPinned(undefined)
+        setDraft(undefined)
+    }
     const shown = pinned ?? latest
     const conflict =
         pinned !== undefined && latest !== undefined && pinned.version !== latest.version

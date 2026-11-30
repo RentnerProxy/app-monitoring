@@ -1,5 +1,6 @@
 import {
     Alert,
+    Badge,
     DescriptionItem,
     DescriptionList,
     Form,
@@ -48,6 +49,17 @@ export default function SettingsTab({ state, handler }: HostDialogSectionProps) 
                 </Text>
                 {policy ? (
                     <DescriptionList columns={2}>
+                        <DescriptionItem label={t('hostMonitoring.enabled')}>
+                            <Badge
+                                tone={policy.settings.enabled ? 'positive' : 'paused'}
+                                label={t(
+                                    policy.settings.enabled
+                                        ? 'monitoring.enabledOn'
+                                        : 'monitoring.enabledOff',
+                                )}
+                                icon="auto"
+                            />
+                        </DescriptionItem>
                         {form.numericFields.map(({ name }) => (
                             <DescriptionItem key={name} label={t(`hostMonitoring.${name}`)} mono>
                                 {String(policy.settings[name])}

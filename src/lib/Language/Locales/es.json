@@ -146,6 +146,8 @@
         "fieldRange": "Introduce un número entero entre {{min}} y {{max}}.",
         "domainInvalid": "Elige un dominio exacto de este host.",
         "readOnly": "Puedes ver esta configuración, pero no modificarla.",
+        "enabledOn": "Activado",
+        "enabledOff": "Desactivado",
         "writeDenied": "No tienes permiso para cambiar la configuración de monitorización.",
         "writeRevoked": "Se ha retirado tu permiso para cambiar la configuración de monitorización. Se han descartado tus cambios sin guardar.",
         "hostNotFound": "La app no conoce este host proxy. Puede que se haya eliminado.",

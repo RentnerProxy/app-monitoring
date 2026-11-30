@@ -91,9 +91,11 @@ const handlers: Record<string, Handler> = {
         const now = (deps.now ?? (() => new Date()))()
         const ids = input.proxyHostIds as string[]
         let entries = await deps.store.readHosts(ids)
-        // A host the cache does not know yet is listed once; the platform asks again on its own.
+        // A host the cache does not know yet lists the hosts once, which may also bring in other
+        // requested hosts, so the cache is read again after every lookup.
         const unknown = ids.find((id) => !entries.some((entry) => entry.hostId === id))
-        if (unknown !== undefined && (await deps.directory.find(unknown, deps.signal))) {
+        if (unknown !== undefined) {
+            await deps.directory.find(unknown, deps.signal)
             entries = await deps.store.readHosts(ids)
         }
         return {

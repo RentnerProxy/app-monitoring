@@ -586,9 +586,9 @@ test('The host table column answers one cell per known host: state, last duratio
             },
         ],
     })
-    // The unknown host was looked up once; it stayed unknown, so the store was read once.
+    // The unknown host was looked up once, and the cache was read again after the lookup.
     expect(calls.found).toEqual([cellHostId(4)])
-    expect(calls.hosts).toHaveLength(1)
+    expect(calls.hosts).toHaveLength(2)
 })
 
 test('A host the cache did not know yet gets its cell after one listing', async () => {
