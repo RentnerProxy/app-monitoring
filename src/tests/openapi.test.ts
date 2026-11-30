@@ -148,6 +148,7 @@ test('Every operation is a POST with its own ID, a permission key and the same h
     })
     expect(ids.toSorted()).toEqual(operationIds.toSorted())
     expect(ids.toSorted()).toEqual([
+        'get-host-cells',
         'get-host-history',
         'get-host-policy',
         'get-overview',
@@ -165,6 +166,7 @@ test('Reads need the read permission and the one write needs the write permissio
     )
     expect(keys).toEqual({
         'get-overview': 'monitoring-read',
+        'get-host-cells': 'monitoring-read',
         'get-host-policy': 'monitoring-read',
         'get-host-history': 'monitoring-read',
         'save-host-policy': 'monitoring-write',
@@ -177,14 +179,22 @@ test('Operations on one host are scoped to that host by the platform', () => {
     const grants = app.capabilities as { id: string; scope: string }[]
     for (const { post } of Object.values(paths)) {
         const { resource } = post['x-rentnerproxy-access']
-        if (post.operationId === 'get-overview') {
-            // The overview is a list: the platform keeps the hosts the user may see.
+        if (post.operationId === 'get-overview' || post.operationId === 'get-host-cells') {
+            // Lists: the platform keeps the hosts the user may see.
             expect(resource).toBeUndefined()
-            expect(post['x-rentnerproxy-access'].results).toEqual({
-                capability: { id: 'proxy.hosts.read.v1', scope: 'proxyHosts' },
-                listField: 'hosts',
-                resourceIdField: 'hostId',
-            })
+            expect(post['x-rentnerproxy-access'].results).toEqual(
+                post.operationId === 'get-overview'
+                    ? {
+                          capability: { id: 'proxy.hosts.read.v1', scope: 'proxyHosts' },
+                          listField: 'hosts',
+                          resourceIdField: 'hostId',
+                      }
+                    : {
+                          capability: { id: 'proxy.hosts.read.v1', scope: 'proxyHosts' },
+                          listField: 'cells',
+                          resourceIdField: 'proxyHostId',
+                      },
+            )
             continue
         }
         expect(resource?.resourceIdField).toBe('hostId')
@@ -210,7 +220,8 @@ test('The manifest declares the provider, the grants and the permissions the app
         { id: 'host-availability', name: 'Host availability', resource: 'proxyHost' },
     ])
     expect(app.permissions).toEqual(['monitoring-read', 'monitoring-write'])
-    expect(app.ui.slots).toEqual(['navigation', 'proxyHostTab'])
+    // No navigation entry or framed page: the platform's host table holds everything.
+    expect(app.ui.slots).toEqual([])
     expect(openapi['x-rentnerproxy-ui'].routes).toContain('overview')
 })
 
@@ -337,11 +348,15 @@ test.each(Object.values(paths).map(({ post }) => [post.operationId, post] as con
     },
 )
 
-test('Only the overview filters a list, and its response has exactly the list and the cursor', () => {
+test('The overview and the host cells filter a list, and answer the list alone', () => {
     const filtered = Object.values(paths)
         .filter(({ post }) => post['x-rentnerproxy-access'].results)
         .map(({ post }) => post.operationId)
-    expect(filtered).toEqual(['get-overview'])
+    expect(filtered).toEqual(['get-overview', 'get-host-cells'])
+    const cells = expanded((openapi.components.schemas as Json).HostCells) as {
+        properties: Json
+    }
+    expect(Object.keys(cells.properties)).toEqual(['cells'])
     const schema = expanded((openapi.components.schemas as Json).Overview) as {
         properties: Json
     }

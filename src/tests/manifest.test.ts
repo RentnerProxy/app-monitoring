@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test'
 import { join } from 'node:path'
 
 import {
+    checkUiExtensions,
     currentProtocolVersion,
     negotiateVersions,
     parseAppManifest,
@@ -58,10 +59,10 @@ test('The manifest requires protocol 1.1.0 for the handoff abort and filtered li
     ).toThrow()
 })
 
-test('The manifest requires UI bridge 1.2.0 for the permission keys in the context', () => {
-    expect(currentProtocolVersion).toBe('1.2.0')
-    expect(Bun.semver.satisfies('1.1.0', app.requires.uiBridge)).toBe(false)
-    expect(Bun.semver.satisfies('1.2.0', app.requires.uiBridge)).toBe(true)
+test('The manifest requires UI bridge 1.3.0, which draws the dialog with platform components', () => {
+    expect(currentProtocolVersion).toBe('1.3.0')
+    expect(Bun.semver.satisfies('1.2.0', app.requires.uiBridge)).toBe(false)
+    expect(Bun.semver.satisfies('1.3.0', app.requires.uiBridge)).toBe(true)
     expect(Bun.semver.satisfies('2.0.0', app.requires.uiBridge)).toBe(false)
     // The platform hands each app the lower bound of its ranges.
     expect(
@@ -70,19 +71,41 @@ test('The manifest requires UI bridge 1.2.0 for the permission keys in the conte
             appProtocol: currentProtocolVersion,
             uiBridge: currentProtocolVersion,
         }),
-    ).toEqual({ platformApi: '1.1.0', appProtocol: '1.1.0', uiBridge: '1.2.0' })
-    // A host on UI bridge 1.1.0 would send no keys, so it cannot run the app.
+    ).toEqual({ platformApi: '1.1.0', appProtocol: '1.1.0', uiBridge: '1.3.0' })
+    // A platform on UI bridge 1.2.0 cannot draw the UI kit, so it cannot run the app.
     expect(() =>
         negotiateVersions(app.requires, {
-            platformApi: '1.1.0',
-            appProtocol: '1.1.0',
-            uiBridge: '1.1.0',
+            platformApi: '1.2.0',
+            appProtocol: '1.2.0',
+            uiBridge: '1.2.0',
         }),
     ).toThrow()
 })
 
-test('The proxy host tab needs no route of its own', () => {
-    expect(app.ui.slots).toContain('proxyHostTab')
-    // The platform opens every slot on the default route; the fragment names the slot and host.
+test('The host table gets the availability column and the Monitoring row action', () => {
+    const manifest = {
+        ...app,
+        target: 'linux-amd64',
+        source: { repositoryId: '1', commit: '0'.repeat(40) },
+    }
+    const extensions = checkUiExtensions(manifest, openapi)
+    expect(extensions?.extensions).toEqual([
+        {
+            target: 'proxyHosts.table.column',
+            id: 'availability',
+            title: { en: 'Upstream availability', de: 'Upstream-Verfügbarkeit' },
+            permission: 'monitoring-read',
+            entry: 'get-host-cells',
+            action: 'monitoring',
+        },
+        {
+            target: 'proxyHosts.table.rowAction',
+            id: 'monitoring',
+            title: 'Monitoring',
+            permission: 'monitoring-read',
+            entry: 'overview',
+        },
+    ])
+    // The row action opens the default route; the fragment names the host.
     expect(openapi['x-rentnerproxy-ui'].routes).toEqual(['overview'])
 })

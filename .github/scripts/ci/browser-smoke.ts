@@ -4,12 +4,15 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 
-import { chromium, expect } from '@playwright/test'
+import { chromium, expect, type Page } from '@playwright/test'
 
 import { dropDevDatabase } from '../../../scripts/dev/database.ts'
 import { startDevHost } from '../../../scripts/dev/host.ts'
 import { queryAdminUrl } from '../../../src/tests/support/database.ts'
 
+// The packaged UI in Chromium: it runs in the sandboxed frame under the asset policy, connects
+// over UI bridge 1.3.0 and sends the Monitoring dialog as UI kit records, which the local Platform
+// stub counts. The dialog flows themselves are tested against the same records in src/tests/ui.
 const [packageDirectory] = Bun.argv.slice(2)
 if (!packageDirectory || !isAbsolute(packageDirectory)) {
     throw new Error('Expected the absolute extracted package directory')
@@ -19,6 +22,15 @@ if (!packageDirectory || !isAbsolute(packageDirectory)) {
 const database = process.env.APP_TEST_DATABASE_URL
 const databaseName = 'smoke_' + randomBytes(6).toString('hex')
 const dataDirectory = await mkdtemp(join(tmpdir(), 'monitoring-browser-'))
+
+async function drawn(page: Page, heading: string, elements: readonly string[]) {
+    const body = page.locator('body')
+    await expect(body).toHaveAttribute('data-remote-heading', heading)
+    for (const element of elements) {
+        await expect(body).toHaveAttribute('data-remote-elements', new RegExp(`\\b${element}\\b`))
+    }
+}
+
 try {
     const host = await startDevHost({
         uiDirectory: join(packageDirectory, 'ui'),
@@ -58,14 +70,12 @@ try {
                 'sandbox',
                 'allow-scripts',
             )
-            await expect(frame.getByRole('heading', { name: 'Monitoring' })).toBeVisible()
-            if (database) {
-                await expect(frame.getByRole('row', { name: /app\.example\.net/u })).toBeVisible()
-                await expect(frame.getByText('Monitoring disabled')).toBeVisible()
-            } else {
-                // Without a database the operations answer 503 and the page says so.
-                await expect(frame.locator('output')).toContainText('could not be read')
-            }
+            // With a database the host's policy loads into the tabs; without, the read fails.
+            await drawn(
+                page,
+                'Host monitoring',
+                database ? ['ui-dialog', 'ui-tabs', 'ui-form', 'ui-status-strip'] : ['ui-alert'],
+            )
             equal(await frame.locator('html').evaluate(() => globalThis.origin), 'null')
             const src = await page.locator('#monitoring-app').getAttribute('src')
             if (!src) throw new Error('The installed app document is missing')
@@ -91,7 +101,7 @@ try {
                         ...binding,
                         type: 'apiRequest',
                         requestId,
-                        operationId: 'get-overview',
+                        operationId: 'get-host-policy',
                         idempotencyKey: 'key-' + requestId,
                         payload: cycle,
                     })
@@ -103,31 +113,24 @@ try {
             })
             equal(answers, 10, 'Every request with an unserializable payload gets an answer')
 
-            await page.selectOption('#theme', 'dark')
-            // The document language follows the copy the app renders, not the host locale.
-            await page.selectOption('#locale', 'fr-FR')
-            await expect(frame.locator('html')).toHaveAttribute('data-theme', 'dark')
-            await expect(frame.locator('html')).toHaveAttribute('lang', 'fr')
-            await page.selectOption('#locale', 'ja')
-            await expect(frame.locator('html')).toHaveAttribute('lang', 'en')
+            // The dialog follows the platform language, and a host locale without copy is English.
             await page.selectOption('#locale', 'de')
-            await expect(frame.locator('html')).toHaveAttribute('lang', 'de')
-            if (database) await expect(frame.getByText('Monitoring deaktiviert')).toBeVisible()
+            await drawn(page, 'Host-Überwachung', ['ui-dialog'])
+            await page.selectOption('#locale', 'ja')
+            await drawn(page, 'Host monitoring', ['ui-dialog'])
+            await page.selectOption('#locale', 'de')
+            await drawn(page, 'Host-Überwachung', ['ui-dialog'])
 
+            // A new document draws the whole tree again in the retained language.
+            const records = Number(await page.locator('body').getAttribute('data-remote-records'))
             await page.getByRole('button', { name: 'Replace app' }).click()
             await expect(page.locator('body')).toHaveAttribute('data-generation', '2')
-            // The new document starts light and English, so only a handshake applies the context.
-            await expect(frame.locator('html')).toHaveAttribute('data-theme', 'dark')
-            await expect(frame.locator('html')).toHaveAttribute('lang', 'de')
-            await expect(frame.getByRole('heading', { name: 'Monitoring' })).toBeVisible()
-
-            // A page kept for Back and Forward keeps its bridge, which still delivers context.
-            await page.evaluate(() => {
-                dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }))
-                dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))
-            })
-            await page.selectOption('#theme', 'light')
-            await expect(frame.locator('html')).toHaveAttribute('data-theme', 'light')
+            await expect
+                .poll(async () =>
+                    Number(await page.locator('body').getAttribute('data-remote-records')),
+                )
+                .toBeGreaterThan(records)
+            await drawn(page, 'Host-Überwachung', ['ui-dialog'])
 
             // A frame that never announces itself is not closed silently: the host offers a reload.
             let blockScript = true
@@ -142,10 +145,7 @@ try {
             await failure.getByRole('button', { name: 'Reload app' }).click()
             await expect(failure).toBeHidden()
             await expect(page.locator('body')).toHaveAttribute('data-generation', '4')
-            // The reloaded frame renders English first, so wait for the retained German context.
-            await expect(frame.locator('html')).toHaveAttribute('lang', 'de')
-            await expect(frame.getByRole('heading', { name: 'Monitoring' })).toBeVisible()
-            await expect(frame.locator('html')).toHaveAttribute('data-theme', 'light')
+            await drawn(page, 'Host-Überwachung', ['ui-dialog'])
             equal(external.length, 0, 'The packaged UI made an external request')
             equal(errors.length, 0, errors.join('\n'))
             console.log('Packaged Monitoring passed the sandboxed browser smoke')

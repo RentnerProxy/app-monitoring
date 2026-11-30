@@ -1,6 +1,4 @@
-import { MONITORING_UI } from '@/config/monitoring-ui.config.ts'
-
-import type { CheckSlot, HistoryPeriod } from './Types/views.types.ts'
+import type { HistoryPeriod } from './Types/views.types.ts'
 
 interface TimedSample {
     readonly id: string
@@ -23,26 +21,6 @@ const periodMs: Readonly<Record<HistoryPeriod, number>> = {
 export function monitoringSince(period: HistoryPeriod, now: number): string | undefined {
     const milliseconds = periodMs[period]
     return milliseconds ? new Date(now - milliseconds).toISOString() : undefined
-}
-
-/**
- * The slots of the check strip: the newest checks in time order, padded on the left with empty
- * slots up to the strip length, so the newest check is always on the right.
- */
-export function monitoringCheckSlots<T extends TimedSample>(
-    samples: readonly T[],
-    length: number = MONITORING_UI.historySlots,
-): CheckSlot<T>[] {
-    const recent = samples
-        .toSorted((left, right) => left.checkedAt.getTime() - right.checkedAt.getTime())
-        .slice(-length)
-    return [
-        ...Array.from({ length: length - recent.length }, (_, index) => ({
-            id: `pending-${index}`,
-            sample: null,
-        })),
-        ...recent.map((sample) => ({ id: sample.id, sample })),
-    ]
 }
 
 /** The samples of the duration chart in time order. An unknown check has no duration: a gap. */

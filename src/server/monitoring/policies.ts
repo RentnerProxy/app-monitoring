@@ -73,6 +73,8 @@ export interface PolicyStore {
         limit: number,
         cursor: string | undefined,
     ): Promise<{ entries: OverviewEntry[]; nextCursor: string | null }>
+    /** The known hosts among these IDs with their policies, by host ID. */
+    readHosts(hostIds: readonly string[]): Promise<OverviewEntry[]>
     /** Every monitored policy by host ID, at most `limit`. */
     readMonitored(limit: number): Promise<MonitoredRow[]>
     readHistory(query: HistoryQuery): Promise<History | null>
@@ -118,6 +120,17 @@ export function toPolicy(row: Record<string, unknown>): PolicyRow {
 }
 
 /** The policy tables behind the operations and the provider. */
+/** A host row joined with its policy, as the overview and the host table cells read it. */
+function overviewEntry(row: Record<string, unknown>): OverviewEntry {
+    return {
+        hostId: String(row.host_id),
+        hostname: String(row.hostname),
+        hostEnabled: row.host_enabled === true,
+        domains: Array.isArray(row.domains) ? row.domains.map(String) : [],
+        policy: row.id === null ? null : toPolicy({ ...row, proxy_host_id: row.host_id }),
+    }
+}
+
 export function createPolicyStore(sql: SQL): PolicyStore {
     return {
         async readPolicy(hostId) {
@@ -213,16 +226,20 @@ export function createPolicyStore(sql: SQL): PolicyStore {
                 LIMIT ${limit + 1}`
             const page = rows.slice(0, limit) as Record<string, unknown>[]
             return {
-                entries: page.map((row) => ({
-                    hostId: String(row.host_id),
-                    hostname: String(row.hostname),
-                    hostEnabled: row.host_enabled === true,
-                    domains: Array.isArray(row.domains) ? row.domains.map(String) : [],
-                    policy:
-                        row.id === null ? null : toPolicy({ ...row, proxy_host_id: row.host_id }),
-                })),
+                entries: page.map(overviewEntry),
                 nextCursor: rows.length > limit ? String(page.at(-1)?.host_id) : null,
             }
+        },
+
+        async readHosts(hostIds) {
+            if (hostIds.length === 0) return []
+            const rows = await sql`
+                SELECT h.host_id, h.hostname, h.enabled AS host_enabled, h.domains, p.*
+                FROM app.proxy_hosts h
+                LEFT JOIN app.host_check_policies p ON p.proxy_host_id = h.host_id
+                WHERE h.missing_since IS NULL AND h.host_id IN ${sql([...hostIds])}
+                ORDER BY h.host_id`
+            return (rows as Record<string, unknown>[]).map(overviewEntry)
         },
 
         async readMonitored(limit) {
