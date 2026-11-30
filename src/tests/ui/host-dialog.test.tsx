@@ -251,6 +251,29 @@ describe('Monitoring in the platform dialog', () => {
         expect(remote.find('ui-number-field', { name: 'timeoutMs' }).properties.max).toBe(8000)
     })
 
+    test('a save the app refuses is answered with a form update and names the field', async () => {
+        const removed = { ...settings, domain: 'gone.example.net' }
+        const remote = await open({
+            answer: app({
+                'get-host-policy': () => ({
+                    ...policyView('v1', { availability: 'domain_removed' }),
+                    policy: { ...policyView('v1').policy, settings: removed },
+                }),
+            }),
+        })
+        await remote.emit(remote.find('ui-tabs'), 'change', { value: 'settings' })
+        const form = remote.find('ui-form')
+        const before = form.properties.values
+        await remote.emit(form, 'submit', { values: removed, version: 'v1' })
+        expect(remote.calls.map(({ operationId }) => operationId)).not.toContain('save-host-policy')
+        // A new values object of the same version ends the platform's wait for the save.
+        expect(remote.find('ui-form').properties.values).not.toBe(before)
+        expect(remote.find('ui-form').properties).toMatchObject({ version: 'v1', conflict: false })
+        expect(String(remote.find('ui-select', { name: 'domain' }).properties.error)).toContain(
+            'exact domain',
+        )
+    })
+
     test('a refused save turns the dialog read-only', async () => {
         const remote = await open({
             answer: app({ 'save-host-policy': () => ({ status: 403, code: 'scopeDenied' }) }),

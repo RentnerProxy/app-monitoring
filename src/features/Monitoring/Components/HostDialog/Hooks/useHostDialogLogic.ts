@@ -263,8 +263,13 @@ export function useHostDialogLogic({ hostId }: HostDialogProps): HostDialogLogic
             },
             handleSubmit: ({ values: submitted }) => {
                 if (!canWrite || !shown || conflict || save.isPending) return
-                if (Object.keys(validateDraft(settingsFormDraft(submitted), domains)).length > 0)
+                if (Object.keys(validateDraft(settingsFormDraft(submitted), domains)).length > 0) {
+                    // A refused submit still needs an answer: a new values object of the same
+                    // version is a form update, which ends the platform's wait and keeps the draft.
+                    setDraft(submitted)
+                    setPinned({ ...shown, values: { ...shown.values } })
                     return
+                }
                 save.mutate({
                     expectedVersion: shown.expectedVersion,
                     settings: draftSettings(settingsFormDraft(submitted)),
