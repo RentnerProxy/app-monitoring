@@ -71,5 +71,5 @@ export function parseBootstrap(document: unknown) {
 }
 
 export async function readBootstrap() {
-    return parseBootstrap(await readJson(bootstrapStream()))
+    return parseBootstrap(await readJson(bootstrapStream(), 4_096))
 }

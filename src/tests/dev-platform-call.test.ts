@@ -22,12 +22,18 @@ afterAll(async () => {
     await rm(directory, { recursive: true, force: true })
 })
 
-function forward(body: unknown, headers: Record<string, string> = {}) {
+function forwardJson(body: string, headers: Record<string, string> = {}) {
     return fetch(new URL('/dev/v1/platform-call', host.url), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...headers },
-        body: JSON.stringify(body),
-    }).then((response) => response.json() as Promise<Record<string, any>>)
+        body,
+    })
+}
+
+function forward(body: unknown, headers: Record<string, string> = {}) {
+    return forwardJson(JSON.stringify(body), headers).then(
+        (response) => response.json() as Promise<Record<string, any>>,
+    )
 }
 
 function operation(operationId: string, payload: object, permissionKeys: string[]) {
@@ -40,6 +46,30 @@ test('A forwarded read answers with the fixture policy', async () => {
     )
     expect(result.ok).toBe(true)
     expect(result.payload).toMatchObject({ hostId: 'host-app' })
+})
+
+test('The preview accepts a forwarded request up to the Platform byte limit', async () => {
+    const request = operation('get-host-policy', { hostId: 'host-app' }, ['monitoring-read'])
+    const body = JSON.stringify(request).padEnd(1_048_576)
+    const response = await forwardJson(body)
+    expect(await response.json()).toMatchObject({ ok: true, payload: { hostId: 'host-app' } })
+    const refusal = await forwardJson(body + ' ').then(
+        ({ status }) => status,
+        // Bun may close the socket while the client is still sending the oversized body.
+        (error) => error.code,
+    )
+    expect([413, 'ECONNRESET']).toContain(refusal)
+})
+
+test('The preview rejects a duplicate key in the forwarded payload', async () => {
+    const response = await forwardJson(
+        '{"operationId":"get-host-policy","idempotencyKey":"preview-1",' +
+            '"permissionKeys":["monitoring-read"],"payload":{"hostId":"host-app","hostId":"host-down"}}',
+    )
+    expect(await response.json()).toMatchObject({
+        ok: false,
+        problem: { status: 400, code: 'invalidRequest' },
+    })
 })
 
 test('The preview user needs the permission of the operation', async () => {

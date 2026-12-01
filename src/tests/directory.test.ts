@@ -15,7 +15,13 @@ function host(hostId: string): ListedHost {
     }
 }
 
-function setup(pages: ListedHost[][], failAt?: number) {
+function setup(
+    pages: ListedHost[][],
+    options: {
+        failAt?: number
+        beforeListing?: (attempt: number, signal: AbortSignal) => Promise<void>
+    } = {},
+) {
     const clock = { now: 1_000_000 }
     const cache = new Map<string, ListedHost>()
     const calls = {
@@ -24,10 +30,12 @@ function setup(pages: ListedHost[][], failAt?: number) {
         missing: [] as number[],
     }
     const ports: Pick<PlatformPorts, 'listHosts'> = {
-        async *listHosts() {
+        async *listHosts(signal) {
             calls.listings += 1
+            await options.beforeListing?.(calls.listings, signal)
             for (const [index, page] of pages.entries()) {
-                if (index === failAt) throw new Error('platform unavailable')
+                if (index === options.failAt) throw new Error('platform unavailable')
+                signal.throwIfAborted()
                 await Promise.resolve()
                 yield page
             }
@@ -59,7 +67,7 @@ test('Every page of a listing is stored with the start of the pass, then the mis
 })
 
 test('A failed listing marks nothing as missing', async () => {
-    const { directory, calls, signal } = setup([[host('a')], [host('b')]], 1)
+    const { directory, calls, signal } = setup([[host('a')], [host('b')]], { failAt: 1 })
     await expect(directory.refresh(signal)).rejects.toThrow('platform unavailable')
     expect(calls.upserts).toHaveLength(1)
     expect(calls.missing).toEqual([])
@@ -74,6 +82,59 @@ test('Concurrent refreshes share one listing', async () => {
     ])
     expect(calls.listings).toBe(1)
     await directory.refresh(signal)
+    expect(calls.listings).toBe(2)
+})
+
+test('Aborting the first waiter leaves the shared listing running for another waiter', async () => {
+    const controller = new AbortController()
+    const { promise, resolve } = Promise.withResolvers<void>()
+    const { directory, calls, signal } = setup([[host('a')]], {
+        async beforeListing(_, shared) {
+            await promise
+            shared.throwIfAborted()
+        },
+    })
+    const first = directory.refresh(controller.signal)
+    const second = directory.find('a', signal)
+    controller.abort()
+
+    try {
+        await expect(first).rejects.toBe(controller.signal.reason)
+        expect(calls.upserts).toEqual([])
+    } finally {
+        resolve()
+    }
+    expect(await second).toEqual(host('a'))
+    expect(calls.listings).toBe(1)
+})
+
+test('The directory stops its shared listing on shutdown', async () => {
+    const listingStarted = Promise.withResolvers<void>()
+    const { directory, calls, signal } = setup([[host('a')]], {
+        async beforeListing(_, shared) {
+            const stopped = Promise.withResolvers<void>()
+            shared.addEventListener('abort', () => stopped.resolve(), { once: true })
+            listingStarted.resolve()
+            await stopped.promise
+        },
+    })
+    const refresh = directory.refresh(signal).catch((error: unknown) => error)
+    await listingStarted.promise
+    await directory.stop()
+    expect(await refresh).toMatchObject({ name: 'AbortError' })
+    await expect(directory.refresh(signal)).rejects.toMatchObject({ name: 'AbortError' })
+    expect(calls.missing).toEqual([])
+    expect(calls.listings).toBe(1)
+})
+
+test('A failed listing does not defer a lookup for an uncached host', async () => {
+    const { directory, calls, signal } = setup([[host('a')]], {
+        async beforeListing(attempt) {
+            if (attempt === 1) throw new Error('platform unavailable')
+        },
+    })
+    await expect(directory.find('a', signal)).rejects.toThrow('platform unavailable')
+    expect(await directory.find('a', signal)).toEqual(host('a'))
     expect(calls.listings).toBe(2)
 })
 

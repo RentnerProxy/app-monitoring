@@ -94,7 +94,9 @@ export function createMonitoringService({ sql, platform, log }: ServiceOptions) 
         /** Stop all work; the scheduler gives its leases back first. */
         async stop() {
             stopped = true
+            const listing = directory.stop()
             await scheduler.stop().catch(() => undefined)
+            await listing
             await handoff.stop().catch(() => undefined)
             await publisher.stop().catch(() => undefined)
         },
