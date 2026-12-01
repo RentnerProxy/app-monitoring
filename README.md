@@ -31,6 +31,8 @@ The dialog shows what the user's permission keys allow. Without `monitoring-read
 
 `migrations/0002-handoff-incidents.sql` adds `incident_outbox`: what each outage owes platform notifications, written by triggers in the transaction that opens, ends or deletes the outage.
 
+`migrations/0003-incident-reassertions.sql` persists the number of repeated open-state assertions so each new assertion has its own idempotency key and retries reuse the same key across restarts.
+
 ## Protocol version
 
 The manifest requires `platformApi` and `appProtocol` `>=1.1.0 <2.0.0`, because the app uses the handoff abort and availability of protocol 1.1.0 and filtered list results, and `uiBridge` `>=1.3.0 <2.0.0`, because the platform draws the dialog from UI kit elements. A platform below these versions refuses to install it. The platform tells each app the lower bound of its manifest ranges, so the app runs with platform API and app protocol 1.1.0 and UI bridge 1.3.0: it derives that with `negotiateVersions` from the package, accepts exactly those versions in the bootstrap and reports exactly the negotiated `appProtocol` at readiness. The provider API (`1.0.0`) and the UI bridge messages (`1.0.0`) keep their own wire versions.

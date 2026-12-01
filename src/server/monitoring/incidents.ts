@@ -315,7 +315,8 @@ export function createIncidentPublisher(deps: PublisherDeps) {
                         // it holds the state, and repeating it cannot change that.
                         log('incident.keyReused', { code })
                         // oxlint-disable-next-line no-await-in-loop -- Recorded before the next state.
-                        await store.delivered(entry.incidentId, state)
+                        await store.delivered(entry.incidentId, state, reassertion)
+                        seen = { ...seen, delivered: state }
                         continue
                     }
                     if (status === 404 && state === 'open') {

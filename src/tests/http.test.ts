@@ -109,12 +109,33 @@ test('An operation call needs POST, an idempotency key and a JSON body', async (
     expect(text.status).toBe(415)
     const broken = await call('/app/v1/api/get-overview', { ...json, body: '{"limit":' })
     expect(broken.status).toBe(400)
-    const oversized = await call('/app/v1/api/get-overview', {
-        ...json,
-        body: JSON.stringify({ cursor: 'a'.repeat(5_000) }),
-    })
-    expect(oversized.status).toBe(400)
     expect((await call('/app/v1/api/get-overview?x=1', { ...json, body: '{}' })).status).toBe(404)
+})
+
+test('The app accepts exactly one MiB of UTF-8 JSON and rejects a body one byte larger', async () => {
+    const { call } = handler({})
+    const path = '/app/v1/api/get-overview'
+    const empty = '{"cursor":""}'
+    const cursor = 'é'.repeat((1_048_576 - empty.length - 1) / 2) + 'a'
+    const body = JSON.stringify({ cursor })
+    expect(Buffer.byteLength(body)).toBe(1_048_576)
+    expect((await call(path, { ...json, body })).status).toBe(200)
+    expect((await call(path, { ...json, body: body + ' ' })).status).toBe(400)
+})
+
+test('Duplicate keys are rejected within any object before an operation sees the payload', async () => {
+    const { call } = handler({})
+    const path = '/app/v1/api/get-overview'
+    for (const body of [
+        '{"limit":1,"limit":2}',
+        String.raw`{"nested":[{"limit":1,"\u006cimit":2}]}`,
+        String.raw`{"nested":[{"😀":1,"\ud83d\ude00":2}]}`,
+    ]) {
+        // oxlint-disable-next-line no-await-in-loop -- Each case reads its own response.
+        expect((await call(path, { ...json, body })).status).toBe(400)
+    }
+    const body = String.raw`{"limit":1,"nested":[{"limit":2},{"limit":3}],"text":"\"{}[]:"}`
+    expect((await call(path, { ...json, body })).status).toBe(200)
 })
 
 test('An operation result is returned, a refusal keeps its status, a bug shows no details', async () => {

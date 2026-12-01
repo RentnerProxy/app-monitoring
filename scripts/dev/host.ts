@@ -2,6 +2,7 @@ import { join } from 'node:path'
 
 import openapi from '../../api/openapi.json'
 import { isRecord, isRecordId } from '../../src/lib/guards.ts'
+import { maxJsonSize, readJson } from '../../src/server/json.ts'
 
 import type { DevHost, DevProbeScript } from './core.ts'
 import { createFixtureOperations, FixtureError } from './fixtures.ts'
@@ -227,7 +228,7 @@ export async function startDevHost({
             hostname: '127.0.0.1',
             port,
             development: false,
-            maxRequestBodySize: 4096,
+            maxRequestBodySize: maxJsonSize,
             async fetch(request, listener) {
                 const { host, origin } = listener.url
                 if (request.headers.get('Host') !== host) return new Response(null, { status: 403 })
@@ -245,7 +246,7 @@ export async function startDevHost({
                     ) {
                         return new Response(null, { status: 403 })
                     }
-                    const value: unknown = await request.json().catch(() => null)
+                    const value = request.body && (await readJson(request.body).catch(() => null))
                     if (!isRecord(value)) return new Response(null, { status: 400 })
                     if (pathname === '/dev/v1/touch-policy') {
                         if (!operations || !isRecordId(value.hostId)) {
@@ -331,7 +332,7 @@ export async function startDevHost({
         ) {
             return problem(403, 'scopeDenied', 'Only the platform dev server may call this.')
         }
-        const value: unknown = await request.json().catch(() => null)
+        const value = request.body && (await readJson(request.body).catch(() => null))
         if (
             !isRecord(value) ||
             !isRecordId(value.operationId) ||

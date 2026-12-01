@@ -3,7 +3,7 @@ import type { HostStore, ListedHost } from './types.ts'
 
 /** Keep the cache of listed hosts current, and read it. */
 export interface HostDirectory {
-    /** List every host the grant covers into the cache. Concurrent calls share one listing. */
+    /** List every host the grant covers into the cache. Each caller may stop waiting independently. */
     refresh(signal: AbortSignal): Promise<void>
     /** The host from the cache, or after one listing when the cache does not know it yet. */
     find(hostId: string, signal: AbortSignal): Promise<ListedHost | null>
@@ -16,34 +16,57 @@ export function createHostDirectory(
     ports: Pick<PlatformPorts, 'listHosts'>,
     store: HostStore,
     now: () => number = Date.now,
-): HostDirectory {
+): HostDirectory & { stop(): Promise<void> } {
+    const controller = new AbortController()
     let running: Promise<void> | undefined
-    let lastFinished = Number.NEGATIVE_INFINITY
+    let lastSucceededAt = Number.NEGATIVE_INFINITY
 
-    async function run(signal: AbortSignal) {
+    async function run() {
+        const { signal } = controller
         const stamp = new Date(now())
         for await (const page of ports.listHosts(signal)) {
+            signal.throwIfAborted()
             await store.upsertHosts(page, stamp)
         }
         // Only a complete pass shows which hosts are gone.
+        signal.throwIfAborted()
         await store.markMissing(stamp)
+        lastSucceededAt = now()
     }
 
-    function refresh(signal: AbortSignal) {
-        running ??= run(signal).finally(() => {
+    async function refresh(signal: AbortSignal) {
+        signal.throwIfAborted()
+        controller.signal.throwIfAborted()
+        running ??= run().finally(() => {
             running = undefined
-            lastFinished = now()
         })
-        return running
+
+        const { promise: aborted, reject } = Promise.withResolvers<never>()
+        const abort = () => reject(signal.reason)
+        signal.addEventListener('abort', abort, { once: true })
+        if (signal.aborted) abort()
+        try {
+            await Promise.race([running, aborted])
+        } finally {
+            signal.removeEventListener('abort', abort)
+        }
     }
 
     return {
         refresh,
         async find(hostId, signal) {
+            signal.throwIfAborted()
             const cached = await store.readHost(hostId)
-            if (cached || now() - lastFinished < minimumRelistMs) return cached
+            signal.throwIfAborted()
+            if (cached || now() - lastSucceededAt < minimumRelistMs) return cached
             await refresh(signal)
-            return store.readHost(hostId)
+            const refreshed = await store.readHost(hostId)
+            signal.throwIfAborted()
+            return refreshed
+        },
+        async stop() {
+            controller.abort()
+            await running?.catch(() => undefined)
         },
     }
 }
