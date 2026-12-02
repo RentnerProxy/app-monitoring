@@ -13,11 +13,10 @@ import type { HostDialogProps } from './Types/host-dialog.types.ts'
 export default function HostDialog({ hostId }: HostDialogProps) {
     const { state, handler } = useHostDialogLogic({ hostId })
     const { t } = useMonitoringContext()
-    const description = state.domains.join(', ')
     return (
         <Dialog
             heading={t('hostMonitoring.title')}
-            {...(description && { description })}
+            {...(state.domainDescription && { description: state.domainDescription })}
             size="xl"
             height="tall"
             onClose={() => {}}

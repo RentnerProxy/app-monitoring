@@ -1,3 +1,4 @@
+import { parseUiKitProperties, uiKitElements } from '@rentnerproxy/app-contracts'
 import { afterAll, afterEach, describe, expect, test } from 'bun:test'
 
 import { registerRemoteDom, unregisterRemoteDom } from '../support/remote-dom.ts'
@@ -11,6 +12,7 @@ type Platform = Awaited<ReturnType<typeof openMonitoring>>
 type Answer = Parameters<typeof openMonitoring>[0]['answer']
 
 const settings = { domain: 'app.example.net', ...MONITORING_DEFAULTS, enabled: true }
+const longDomain = ['a'.repeat(63), 'b'.repeat(63), 'c'.repeat(63), 'd'.repeat(61)].join('.')
 
 function policyView(version = 'v1', overrides: Record<string, unknown> = {}) {
     return {
@@ -94,7 +96,122 @@ async function open(options: Parameters<typeof openMonitoring>[0]) {
     return platform
 }
 
+function expectLegacyHostDialog(remote: Platform, description: string) {
+    const dialog = remote.find('ui-dialog')
+    expect(remote.root.children).toEqual([dialog])
+    expect(dialog.properties.description).toBe(description)
+    for (const element of uiKitElements) {
+        for (const node of remote.all(element, dialog)) {
+            expect(parseUiKitProperties(element, node.properties)).toMatchObject({ success: true })
+        }
+    }
+    // Platform hosts using SDK 1.8.1 enforce these limits when admitting the rendered tree.
+    expect(description).toMatch(/^[^\p{Cc}\p{Cs}]{1,2000}$/u)
+    for (const select of remote.all('ui-select', dialog)) {
+        const options = select.properties.options as { value: string; label: string }[]
+        expect(options.length).toBeLessThanOrEqual(250)
+        for (const { value, label } of options) {
+            expect(value.length).toBeLessThanOrEqual(200)
+            expect(label).toMatch(/^[^\p{Cc}\p{Cs}]{1,200}$/u)
+        }
+    }
+}
+
 describe('Monitoring in the platform dialog', () => {
+    test('a 300-domain host draws bounded controls and retains a saved target beyond the first 250', async () => {
+        const domains = Array.from({ length: 300 }, (_, index) => `host-${index}.example.net`)
+        domains[5] = longDomain
+        const savedDomain = domains[299]!
+        const savedSettings = { ...settings, domain: savedDomain }
+        const remote = await open({
+            answer: app({
+                'get-host-policy': () => ({
+                    ...policyView('v1', { settings: savedSettings }),
+                    domains,
+                }),
+                'save-host-policy': () => ({
+                    ...policyView('v2', { settings: savedSettings }),
+                    domains,
+                }),
+            }),
+        })
+
+        expectLegacyHostDialog(remote, `${domains.slice(0, 5).join(', ')}, +295 more`)
+        const options = remote.find('ui-select', { name: 'domain' }).properties.options as {
+            value: string
+            label: string
+        }[]
+        expect(options).toHaveLength(250)
+        expect(options).toContainEqual({ value: savedDomain, label: savedDomain })
+        expect(options).not.toContainEqual({ value: longDomain, label: longDomain })
+
+        await remote.emit(remote.find('ui-tabs'), 'change', { value: 'settings' })
+        const form = remote.find('ui-form')
+        expect(form.properties.values).toMatchObject({ domain: savedDomain })
+        const values = { ...savedSettings, intervalSeconds: 90 }
+        await remote.emit(form, 'change', { values, dirty: true, valid: true })
+        await remote.emit(form, 'submit', { values, version: 'v1' })
+        expect(remote.calls).toContainEqual({
+            operationId: 'save-host-policy',
+            payload: { hostId: 'host-1', expectedVersion: 'v1', settings: values },
+        })
+    })
+
+    for (const target of ['saved', 'default']) {
+        test(`a 253-character ${target} target draws and saves`, async () => {
+            const hasPolicy = target === 'saved'
+            expect(longDomain).toHaveLength(253)
+            const domains = [longDomain]
+            const savedSettings = { ...settings, domain: longDomain }
+            const current = policyView('v1', { settings: savedSettings })
+            const changed = { ...savedSettings, enabled: false, intervalSeconds: 90 }
+            const remote = await open({
+                answer: app({
+                    'get-host-policy': () => ({
+                        ...current,
+                        domains,
+                        policy: hasPolicy ? current.policy : null,
+                    }),
+                    'save-host-policy': () => ({
+                        ...policyView('v2', { settings: changed }),
+                        domains,
+                    }),
+                }),
+            })
+
+            expectLegacyHostDialog(remote, longDomain)
+            expect(remote.all('ui-select').some((node) => node.properties.name === 'domain')).toBe(
+                false,
+            )
+            const field = remote.find('ui-text-field', { name: 'domain' })
+            expect(field.properties).toMatchObject({ maxLength: 253, required: true })
+            await remote.emit(remote.find('ui-tabs'), 'change', { value: 'settings' })
+            const form = remote.find('ui-form')
+            expect(form.properties.values).toMatchObject({ domain: longDomain })
+            const version = hasPolicy ? 'v1' : 'new'
+
+            await remote.emit(form, 'submit', {
+                values: { ...changed, domain: 'other.example.net' },
+                version,
+            })
+            expect(field.properties.error).toContain('exact domain')
+            expect(remote.calls.some(({ operationId }) => operationId === 'save-host-policy')).toBe(
+                false,
+            )
+
+            await remote.emit(form, 'change', { values: changed, dirty: true, valid: true })
+            await remote.emit(form, 'submit', { values: changed, version })
+            expect(remote.calls).toContainEqual({
+                operationId: 'save-host-policy',
+                payload: {
+                    hostId: 'host-1',
+                    expectedVersion: hasPolicy ? 'v1' : null,
+                    settings: changed,
+                },
+            })
+        })
+    }
+
     test('the row action draws the host dialog: tabs, state, chart, strip, incidents and checks', async () => {
         const remote = await open({ answer: app() })
         const [dialog] = remote.all('ui-dialog')

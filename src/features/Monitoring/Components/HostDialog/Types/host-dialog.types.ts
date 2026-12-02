@@ -33,7 +33,7 @@ export interface NumericField {
 }
 
 export interface HostDialogState {
-    readonly domains: readonly string[]
+    readonly domainDescription: string
     readonly tab: HostDialogTab
     readonly waiting: boolean
     readonly denied: boolean
@@ -61,6 +61,7 @@ export interface HostDialogState {
         /** The translated error of each invalid field of the current draft. */
         readonly errors: Readonly<Partial<Record<string, string>>>
         readonly domainOptions: readonly string[]
+        readonly useDomainTextField: boolean
         readonly eligibleDomains: readonly string[]
         readonly numericFields: readonly NumericField[]
         /** The policy changed while the user edited: the draft stays until the user discards it. */

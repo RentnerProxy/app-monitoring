@@ -19,6 +19,8 @@ import {
 } from '@/lib/monitoring/policy-form.ts'
 import { readHostPolicy } from '@/lib/monitoring/responses.ts'
 import {
+    legacyDomainOptionLength,
+    settingsDomainOptions,
     settingsFormDraft,
     settingsFormSnapshot,
     type SettingsFormSnapshot,
@@ -43,6 +45,7 @@ const statuses: readonly string[] = [
     'unknown',
 ] satisfies HistoryStatus[]
 const periods: readonly string[] = ['recent', 'hour', 'day', 'week'] satisfies HistoryPeriod[]
+const domainPreviewLimit = 5
 const numericFields = numericSettings.map((name) => {
     const [min, max] = savableRange(name)
     return { name, min, max }
@@ -191,14 +194,28 @@ export function useHostDialogLogic({ hostId }: HostDialogProps): HostDialogLogic
         }
     }
     const domains = view?.domains ?? []
+    const preview = domains.slice(0, domainPreviewLimit).filter((domain) =>
+        // A DNS name can reach 253 characters, plus the wildcard prefix.
+        /^[^\p{Cc}\p{Cs}]{1,255}$/u.test(domain),
+    )
+    const remaining = domains.length - preview.length
+    const domainDescription = [
+        ...preview,
+        ...(remaining > 0 ? [t('hostMonitoring.moreDomains', { count: remaining })] : []),
+    ].join(', ')
     const eligible = eligibleDomains(domains)
-    const storedDomain = view?.policy?.settings.domain
     const values = draft ?? shown?.values
+    const savedDomain = shown?.values.domain
+    // A text field can carry a full hostname even when the host still limits select options.
+    const useDomainTextField =
+        (typeof savedDomain === 'string' && savedDomain.length > legacyDomainOptionLength) ||
+        (eligible.length > 0 &&
+            eligible.every((domain) => domain.length > legacyDomainOptionLength))
     const errors = values ? validateDraft(settingsFormDraft(values), domains) : {}
 
     return {
         state: {
-            domains,
+            domainDescription,
             tab,
             waiting: !ready,
             denied,
@@ -225,11 +242,10 @@ export function useHostDialogLogic({ hostId }: HostDialogProps): HostDialogLogic
                 errors: Object.fromEntries(
                     Object.entries(errors).map(([field, error]) => [field, errorMessage(error)]),
                 ),
-                // A stored domain the host no longer has stays selectable, so the notice can name it.
-                domainOptions:
-                    storedDomain && !eligible.includes(storedDomain)
-                        ? [storedDomain, ...eligible]
-                        : eligible,
+                domainOptions: useDomainTextField
+                    ? []
+                    : settingsDomainOptions(eligible, savedDomain, values?.domain),
+                useDomainTextField,
                 eligibleDomains: eligible,
                 numericFields,
                 conflict,

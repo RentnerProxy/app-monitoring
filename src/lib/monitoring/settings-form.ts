@@ -3,6 +3,10 @@ import type { MonitoringSettings } from './settings.ts'
 import type { DraftValues } from './Types/policy-form.types.ts'
 import type { HostPolicyView } from './Types/views.types.ts'
 
+// Both UI kit versions use the same bridge context; a host can still enforce the old select limit.
+export const legacyDomainOptionLength = 200
+const domainOptionLimit = 250
+
 /** A value of the platform-held settings form: what the UI kit form fields hold. */
 export type SettingsFormValue = string | number | boolean | null
 export type SettingsFormValues = Readonly<Record<string, SettingsFormValue>>
@@ -37,6 +41,36 @@ export function settingsFormSnapshot(view: HostPolicyView): SettingsFormSnapshot
         version: view.policy?.version ?? 'new',
         expectedVersion: view.policy?.version ?? null,
     }
+}
+
+/** Keep the form's saved and draft domains selectable when other options fill the list. */
+export function settingsDomainOptions(
+    eligible: readonly string[],
+    saved: SettingsFormValue | undefined,
+    draft: SettingsFormValue | undefined,
+): string[] {
+    let options = new Set(eligible.filter((domain) => domain.length <= legacyDomainOptionLength))
+    // Keep a removed saved domain visible until the user picks a valid replacement.
+    if (
+        typeof saved === 'string' &&
+        saved.length <= legacyDomainOptionLength &&
+        /^[^\p{Cc}\p{Cs}]+$/u.test(saved) &&
+        !options.has(saved)
+    ) {
+        options = new Set([saved, ...options])
+    }
+    const retained = new Set(
+        [saved, draft].filter(
+            (domain): domain is string => typeof domain === 'string' && options.has(domain),
+        ),
+    )
+    let remaining = domainOptionLimit - retained.size
+    return [...options].filter((domain) => {
+        if (retained.has(domain)) return true
+        if (remaining === 0) return false
+        remaining -= 1
+        return true
+    })
 }
 
 /** The form values as the draft validation reads them: numbers as text, missing ones empty. */
