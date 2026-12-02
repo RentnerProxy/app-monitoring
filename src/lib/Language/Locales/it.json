@@ -1,5 +1,6 @@
 {
     "hostMonitoring": {
+        "moreDomains": "+{{count}} altri",
         "title": "Monitoraggio host",
         "action": "Monitoraggio",
         "open": "Apri il monitoraggio di {{name}}",

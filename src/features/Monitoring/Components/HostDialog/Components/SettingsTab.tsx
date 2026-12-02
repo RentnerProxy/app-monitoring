@@ -9,6 +9,7 @@ import {
     Select,
     Stack,
     Text,
+    TextField,
     Toggle,
 } from '@rentnerproxy/app-ui/react'
 
@@ -97,16 +98,26 @@ export default function SettingsTab({ state, handler }: HostDialogSectionProps) 
                         label={t('hostMonitoring.enabled')}
                         disabled={noDomains}
                     />
-                    <Select
-                        name="domain"
-                        label={t('hostMonitoring.domain')}
-                        required
-                        options={form.domainOptions.map((domain) => ({
-                            value: domain,
-                            label: domain,
-                        }))}
-                        {...error('domain')}
-                    />
+                    {form.useDomainTextField ? (
+                        <TextField
+                            name="domain"
+                            label={t('hostMonitoring.domain')}
+                            required
+                            maxLength={253}
+                            {...error('domain')}
+                        />
+                    ) : (
+                        <Select
+                            name="domain"
+                            label={t('hostMonitoring.domain')}
+                            required
+                            options={form.domainOptions.map((domain) => ({
+                                value: domain,
+                                label: domain,
+                            }))}
+                            {...error('domain')}
+                        />
+                    )}
                     <Grid columns={2}>
                         {form.numericFields.map(({ name, min, max }) => (
                             <NumberField
