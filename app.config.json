@@ -1,7 +1,7 @@
 {
     "formatVersion": 1,
     "id": "rentnerproxy.monitoring",
-    "version": "1.1.0",
+    "version": "1.1.1",
     "display": {
         "name": "Monitoring",
         "summary": "Watch the availability of your proxy hosts and record outages.",
