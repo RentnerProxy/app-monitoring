@@ -1,7 +1,7 @@
 {
     "formatVersion": 1,
     "id": "rentnerproxy.monitoring",
-    "version": "1.1.1",
+    "version": "1.2.0",
     "display": {
         "name": "Monitoring",
         "summary": "Watch the availability of your proxy hosts and record outages.",
@@ -28,9 +28,9 @@
     ],
     "permissions": ["monitoring-read", "monitoring-write"],
     "data": {
-        "targetVersion": 3,
-        "readVersions": [1, 2, 3],
-        "writeVersions": [3],
+        "targetVersion": 4,
+        "readVersions": [1, 2, 3, 4],
+        "writeVersions": [4],
         "migrations": [
             { "fromVersion": 0, "toVersion": 1, "path": "migrations/0001-monitoring.sql" },
             { "fromVersion": 1, "toVersion": 2, "path": "migrations/0002-handoff-incidents.sql" },
@@ -38,6 +38,11 @@
                 "fromVersion": 2,
                 "toVersion": 3,
                 "path": "migrations/0003-incident-reassertions.sql"
+            },
+            {
+                "fromVersion": 3,
+                "toVersion": 4,
+                "path": "migrations/0004-probe-restricted.sql"
             }
         ]
     },

@@ -85,6 +85,7 @@
             "host_not_active": "Host nie jest aktywny",
             "runtime_unavailable": "Środowisko uruchomieniowe proxy jest niedostępne",
             "busy": "Brak wolnej przepustowości kontroli",
+            "probe_restricted": "Serwer nadrzędny wykluczony przez zasady sprawdzania",
             "invalid_response": "Nie można zweryfikować wyniku kontroli"
         },
         "closures": {

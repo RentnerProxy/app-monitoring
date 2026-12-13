@@ -85,6 +85,7 @@
             "host_not_active": "Host non attivo",
             "runtime_unavailable": "Runtime del proxy non disponibile",
             "busy": "Capacità di controllo occupata",
+            "probe_restricted": "Server upstream escluso dalla politica di controllo",
             "invalid_response": "Impossibile verificare il risultato del controllo"
         },
         "closures": {

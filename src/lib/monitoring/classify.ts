@@ -10,10 +10,9 @@ export function unknownOutcome(code: OutcomeCode): Outcome {
 }
 
 /**
- * Classify the result of one probe like built-in host monitoring does, from the result and the
- * expected status alone. Returns null when built-in monitoring records no observation: the host
- * changed, is disabled or removed, the grant no longer covers it, or this installation exhausted
- * its probe budget. A busy platform and an unavailable runtime are unknown observations.
+ * Classify the result of one probe using the reported failure and expected HTTP status. Returns
+ * null when the host changed, is disabled or removed, the grant no longer covers it, or this
+ * installation exhausted its probe budget. Busy, unavailable and restricted probes are unknown.
  */
 export function classifyProbeOutcome(result: ProbeOutcome, expectedStatus: number): Outcome | null {
     switch (result.outcome) {
@@ -49,6 +48,13 @@ export function classifyProbeOutcome(result: ProbeOutcome, expectedStatus: numbe
             durationMs,
             httpStatus,
         }
+    }
+    if (
+        failure.code === 'skipped' &&
+        failure.reason === 'targetRestricted' &&
+        httpStatus === null
+    ) {
+        return unknownOutcome('probe_restricted')
     }
     if (
         failure.code === 'upstream_unreachable' ||

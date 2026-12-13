@@ -85,6 +85,7 @@
             "host_not_active": "Host is not active",
             "runtime_unavailable": "Proxy runtime unavailable",
             "busy": "Check capacity is busy",
+            "probe_restricted": "Upstream excluded by probe policy",
             "invalid_response": "Check result could not be verified"
         },
         "closures": {

@@ -50,6 +50,7 @@ export const OUTCOME_CODES = [
     'runtime_unavailable',
     'busy',
     'invalid_response',
+    'probe_restricted',
 ] as const
 
 export const MONITORING_LIMITS = {

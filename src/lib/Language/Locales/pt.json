@@ -85,6 +85,7 @@
             "host_not_active": "O host não está ativo",
             "runtime_unavailable": "Ambiente de execução do proxy indisponível",
             "busy": "Capacidade de verificação ocupada",
+            "probe_restricted": "Servidor de destino excluído pela política de verificação",
             "invalid_response": "Não foi possível verificar o resultado da verificação"
         },
         "closures": {
