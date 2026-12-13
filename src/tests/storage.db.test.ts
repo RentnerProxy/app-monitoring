@@ -302,6 +302,50 @@ databaseTest(
 )
 
 databaseTest(
+    'Restricted probes are retained as unknown without changing prior checks or closing an outage',
+    async () => {
+        await withAppDatabase(async (sql) => {
+            await seed(sql, 'host-1', { failureThreshold: 1 })
+            await check(sql, { ...unhealthy, durationMs: 0 })
+            const [incident] = await sql`SELECT * FROM app.host_check_incidents`
+            expect(incident).toMatchObject({
+                failure_code: 'upstream_unreachable',
+                closed_reason: null,
+            })
+            expect((await check(sql, unknownOutcome('probe_restricted'))).recorded).toBe(true)
+            const policy = await createPolicyStore(sql).readPolicy('host-1')
+            expect(policy).toMatchObject({
+                state: 'unhealthy',
+                lastOutcome: 'unknown',
+                lastCode: 'probe_restricted',
+                lastDurationMs: null,
+                lastHttpStatus: null,
+            })
+            expect(
+                await sql`
+                    SELECT status, code, duration_ms, http_status
+                    FROM app.host_check_observations ORDER BY checked_at, id`,
+            ).toEqual([
+                {
+                    status: 'unhealthy',
+                    code: 'upstream_unreachable',
+                    duration_ms: 0,
+                    http_status: null,
+                },
+                {
+                    status: 'unknown',
+                    code: 'probe_restricted',
+                    duration_ms: null,
+                    http_status: null,
+                },
+            ])
+            expect(await sql`SELECT * FROM app.host_check_incidents`).toEqual([incident])
+        })
+    },
+    20_000,
+)
+
+databaseTest(
     'A changed probe revision starts over and ends the open outage',
     async () => {
         await withAppDatabase(async (sql) => {

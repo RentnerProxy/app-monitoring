@@ -270,6 +270,42 @@ describe('Monitoring in the platform dialog', () => {
         ])
     })
 
+    test('a restricted probe shows its reason without a duration or HTTP status', async () => {
+        const label = 'Upstream excluded by probe policy'
+        const remote = await open({
+            answer: app({
+                'get-host-policy': () =>
+                    policyView('v1', {
+                        state: 'unhealthy',
+                        availability: 'unknown',
+                        lastOutcome: 'unknown',
+                        lastCode: 'probe_restricted',
+                        lastDurationMs: null,
+                        lastHttpStatus: null,
+                    }),
+                'get-host-history': () => ({
+                    ...history,
+                    samples: [
+                        { ...sample('check-4', 59, 'unknown', null), code: 'probe_restricted' },
+                        ...history.samples,
+                    ],
+                }),
+            }),
+        })
+        expect(remote.find('ui-badge', { label: 'Unknown' }).properties.tone).toBe('neutral')
+        expect(remote.text(remote.find('ui-description-item', { label: 'Outcome' }))).toBe(label)
+        const checks = remote.find('ui-data-table', { heading: 'Recent checks' })
+        expect(checks.properties.rows).toContainEqual(
+            expect.objectContaining({
+                cells: expect.objectContaining({
+                    duration: null,
+                    'http-status': '—',
+                    outcome: label,
+                }),
+            }),
+        )
+    })
+
     test('the status and period filters read the history again on the server', async () => {
         const remote = await open({ answer: app() })
         await remote.emit(remote.find('ui-select', { name: 'historyStatus' }), 'change', {

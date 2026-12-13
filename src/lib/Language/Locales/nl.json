@@ -85,6 +85,7 @@
             "host_not_active": "Host is niet actief",
             "runtime_unavailable": "Proxy-runtime niet beschikbaar",
             "busy": "Controlecapaciteit is bezet",
+            "probe_restricted": "Upstream uitgesloten door het controlebeleid",
             "invalid_response": "Controleresultaat kon niet worden geverifieerd"
         },
         "closures": {

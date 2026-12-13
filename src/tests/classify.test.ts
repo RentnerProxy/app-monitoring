@@ -47,6 +47,43 @@ function probe(overrides: Record<string, unknown>) {
     }) as ProbeOutcome
 }
 
+test('Only an explicit policy exclusion is recorded as a restricted probe', () => {
+    const failure = { stage: 'upstream', code: 'skipped', reason: 'targetRestricted' }
+    const result = probe({ httpStatus: null, durationMs: 8, failure })
+    expect(result).toMatchObject({ failure })
+    expect(classifyProbeOutcome(result, 200)).toEqual({
+        status: 'unknown',
+        code: 'probe_restricted',
+        durationMs: null,
+        httpStatus: null,
+    })
+
+    const skipped = { stage: 'upstream', code: 'skipped' }
+    for (const mismatched of [
+        probe({ httpStatus: null, failure: skipped }),
+        probe({ httpStatus: null, failure: { ...skipped, reason: 'unknown' } }),
+        probe({ httpStatus: 307, failure }),
+    ]) {
+        expect(classifyProbeOutcome(mismatched, 200)?.code).toBe('invalid_response')
+    }
+
+    expect(
+        classifyProbeOutcome(
+            probe({
+                httpStatus: null,
+                durationMs: 0,
+                failure: { ...failure, code: 'upstream_unreachable' },
+            }),
+            200,
+        ),
+    ).toEqual({
+        status: 'unhealthy',
+        code: 'upstream_unreachable',
+        durationMs: 0,
+        httpStatus: null,
+    })
+})
+
 test('Outcomes without a check record no observation', () => {
     for (const outcome of [
         'scopeDenied',

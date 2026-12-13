@@ -85,6 +85,7 @@
             "host_not_active": "Host ist nicht aktiv",
             "runtime_unavailable": "Proxy-Laufzeit nicht verfügbar",
             "busy": "Prüfkapazität ist ausgelastet",
+            "probe_restricted": "Upstream durch Prüfrichtlinie ausgeschlossen",
             "invalid_response": "Prüfergebnis konnte nicht verifiziert werden"
         },
         "closures": {

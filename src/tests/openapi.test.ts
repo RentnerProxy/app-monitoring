@@ -3,6 +3,7 @@ import { expect, test } from 'bun:test'
 import openapi from '../../api/openapi.json'
 import app from '../../app.config.json'
 import { validateJson } from '../lib/json-schema.ts'
+import { OUTCOME_CODES } from '../lib/monitoring/config.ts'
 import { operationIds } from '../server/monitoring/operations.ts'
 
 type Json = Record<string, unknown>
@@ -139,6 +140,13 @@ test('The pattern budget is tight enough to notice: the history request is the l
         used,
     )
     expect(used.patterns).toBe(4)
+})
+
+test('The OpenAPI version and history outcome codes match the app', () => {
+    expect(openapi.info.version).toBe(app.version)
+    expect(
+        openapi.components.schemas.History.properties.samples.items.properties.code.enum,
+    ).toEqual([...OUTCOME_CODES])
 })
 
 test('Every operation is a POST with its own ID, a permission key and the same handler', () => {
